@@ -1,0 +1,290 @@
+---
+title: "Preprocessing"
+description: "Data loading and preprocessing functions in MAPIT.core.Preprocessing"
+---
+
+`MAPIT.core.Preprocessing` handles data validation, formatting, and measurement error simulation. These functions are called automatically by `MBArea` during construction and when `calcErrors()` is invoked. Direct use is intended for advanced workflows where you need to preprocess data before passing it to the low-level `StatsTests` functions.
+
+```python
+from MAPIT.core import Preprocessing
+```
+
+<Note>
+  If you are using the `MBArea` class, you do not need to call these functions directly. They are invoked automatically during construction (`FormatInput`) and when any statistical test is first run (`SimErrors`).
+</Note>
+
+---
+
+## `FormatInput`
+
+Validates and preprocesses raw facility data. This function:
+
+- Ensures all arrays have the correct number of dimensions (adds a dimension if needed).
+- Applies the `dataOffset` to remove early data (e.g., startup periods).
+- Optionally rebases timestamps to start at zero after the offset.
+- Removes any locations whose entire time series falls before the offset.
+
+```python
+(processedInput, processedInputTimes,
+ processedInventory, processedInventoryTimes,
+ processedOutput, processedOutputTimes,
+ idxRemoved) = Preprocessing.FormatInput(
+    rawInput, rawInputTimes,
+    rawInventory, rawInventoryTimes,
+    rawOutput, rawOutputTimes,
+)
+```
+
+### Parameters
+
+<ParamField path="rawInput" type="list[ndarray]" required>
+  Raw input data. Each list entry is a 2D ndarray of shape `[M, N]` where `M` is the number of samples and `N` is the number of isotopes. Single-isotope data should be `[M, 1]`.
+</ParamField>
+
+<ParamField path="rawInputTimes" type="list[ndarray]" required>
+  Timestamps for input locations. Each entry is a 1D ndarray of length `M` matching the corresponding entry in `rawInput`.
+</ParamField>
+
+<ParamField path="rawInventory" type="list[ndarray]" required>
+  Raw inventory data. Same shape convention as `rawInput`.
+</ParamField>
+
+<ParamField path="rawInventoryTimes" type="list[ndarray]" required>
+  Timestamps for inventory locations.
+</ParamField>
+
+<ParamField path="rawOutput" type="list[ndarray]" required>
+  Raw output data. Same shape convention as `rawInput`.
+</ParamField>
+
+<ParamField path="rawOutputTimes" type="list[ndarray]" required>
+  Timestamps for output locations.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference for internal MAPIT use. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="dataOffset" type="int" default="0">
+  Exclude data recorded before this time value. Any location whose entire time series falls before `dataOffset` is removed from the list and its index is recorded in `idxRemoved`.
+</ParamField>
+
+<ParamField path="IT" type="int" default="1">
+  Number of Monte Carlo iterations. Used to correctly expand array dimensions when `IT=0`.
+</ParamField>
+
+<ParamField path="rebaseToZero" type="bool" default="true">
+  When `True`, timestamps after `dataOffset` are shifted so that the first retained timestamp becomes 0. For example, if `dataOffset=100` and the next sample is at `t=101`, it is rebased to `t=1`.
+</ParamField>
+
+### Returns
+
+<ResponseField name="processedInput" type="list[ndarray]">
+  Preprocessed input data with offset applied. May be shorter than `rawInput` if any locations were removed.
+</ResponseField>
+
+<ResponseField name="processedInputTimes" type="list[ndarray]">
+  Preprocessed input timestamps, aligned with `processedInput`.
+</ResponseField>
+
+<ResponseField name="processedInventory" type="list[ndarray]">
+  Preprocessed inventory data.
+</ResponseField>
+
+<ResponseField name="processedInventoryTimes" type="list[ndarray]">
+  Preprocessed inventory timestamps.
+</ResponseField>
+
+<ResponseField name="processedOutput" type="list[ndarray]">
+  Preprocessed output data.
+</ResponseField>
+
+<ResponseField name="processedOutputTimes" type="list[ndarray]">
+  Preprocessed output timestamps.
+</ResponseField>
+
+<ResponseField name="idxRemoved" type="list[list[int]]">
+  A 3-element list `[input_removed, inventory_removed, output_removed]`. Each sub-list contains the original indices of locations that were removed because their entire time series preceded `dataOffset`. Used by `MBArea` to prune the corresponding calibration period and type lists.
+</ResponseField>
+
+---
+
+## `SimErrors`
+
+Simulates measurement errors on raw data using the traditional multiplicative error model:
+
+$$
+M_{i,j} = T_j \bigl(1 + R_{i,j} + S_j\bigr)
+$$
+
+where:
+- $T_j$ is the true value at sample $j$
+- $R_{i,j} \sim \mathcal{N}(0, \delta_{R,j}^2)$ is the random error for iteration $i$ at sample $j$
+- $S_j \sim \mathcal{N}(0, \delta_{S,j}^2)$ is the systematic error (constant within a calibration period, drawn once per period)
+
+The function supports variable sample rates across locations (each location can have a different number of samples) and optional recalibration events that re-draw the systematic error component.
+
+```python
+applied = Preprocessing.SimErrors(
+    rawData, ErrorMatrix, iterations,
+    times=times,
+    calibrationPeriod=calibrationPeriod,
+)
+```
+
+### Parameters
+
+<ParamField path="rawData" type="list[ndarray]" required>
+  Raw data for a single stream type (e.g., all inputs). Each list entry is a 2D ndarray of shape `[M, N]` where `M` is samples and `N` is isotopes.
+</ParamField>
+
+<ParamField path="ErrorMatrix" type="ndarray" required>
+  Shape `[L, 2]` where `L` is the number of locations in `rawData`. Column 0 is the random relative standard deviation and column 1 is the systematic relative standard deviation per location.
+
+  <Expandable title="example">
+    With two input locations:
+    ```python
+    import numpy as np
+    # [random_RSD, systematic_RSD]
+    ErrorMatrix = np.array([
+        [0.01, 0.005],   # location 0: 1 % random, 0.5 % systematic
+        [0.02, 0.010],   # location 1: 2 % random, 1.0 % systematic
+    ])
+    ```
+  </Expandable>
+</ParamField>
+
+<ParamField path="iterations" type="int" required>
+  Number of Monte Carlo realizations to generate.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="times" type="list[ndarray]" default="None">
+  List of timestamp arrays, one per location. Required when `calibrationPeriod` is provided. Each entry has shape `[M,]`.
+</ParamField>
+
+<ParamField path="calibrationPeriod" type="list[float]" default="None">
+  Calibration period for each location in `rawData`. When provided, the systematic error variate is re-drawn at each multiple of the calibration period rather than once for the entire time series. Requires `times` to be set.
+</ParamField>
+
+<ParamField path="batchSize" type="int" default="10">
+  Number of iterations to process per batch. Larger values use more memory but may be faster. Relevant only when `iterations > batchSize`.
+</ParamField>
+
+<ParamField path="dopar" type="bool" default="false">
+  Set to `True` when this function is called from within a parallel executor. Suppresses the progress bar.
+</ParamField>
+
+### Returns
+
+<ResponseField name="AppliedError" type="list[ndarray]">
+  List of ndarrays with the same length as `rawData`. Each entry has shape `[iterations, M]` — one row per Monte Carlo realization and one column per sample. The values are the true data with simulated measurement errors applied.
+
+  ```python
+  # example: result[0] is the error-applied data for location 0
+  print(result[0].shape)  # (iterations, n_samples)
+  ```
+</ResponseField>
+
+---
+
+## `calcBatchError`
+
+Internal helper that generates random and systematic error arrays for a single batch of iterations at one location. Called internally by `SimErrors` and not typically used directly.
+
+```python
+randRSD, sysRSD = Preprocessing.calcBatchError(
+    calibrationPeriod, ErrorMatrix, batchSize, times, loc, dim0shape
+)
+```
+
+### Parameters
+
+<ParamField path="calibrationPeriod" type="list[float] or None" required>
+  Calibration period per location, or `None` to use a single systematic error for the full time series.
+</ParamField>
+
+<ParamField path="ErrorMatrix" type="ndarray" required>
+  Shape `[L, 2]`. Error specification for all locations.
+</ParamField>
+
+<ParamField path="batchSize" type="int" required>
+  Number of iterations in this batch.
+</ParamField>
+
+<ParamField path="times" type="list[ndarray]" required>
+  Timestamp arrays for all locations.
+</ParamField>
+
+<ParamField path="loc" type="int" required>
+  Index of the location to process.
+</ParamField>
+
+<ParamField path="dim0shape" type="int" required>
+  Number of samples in `rawData[loc]` (i.e., `rawData[loc].shape[0]`).
+</ParamField>
+
+### Returns
+
+<ResponseField name="randRSD" type="ndarray">
+  Shape `[batchSize, dim0shape, 1]`. Random error variates for this batch.
+</ResponseField>
+
+<ResponseField name="sysRSD" type="ndarray">
+  Shape `[batchSize, n_time_segments, 1]` (when calibration periods are used) or `[batchSize, 1, 1]` (single calibration period). Systematic error variates.
+</ResponseField>
+
+---
+
+## Example
+
+```python
+import numpy as np
+from MAPIT.core import Preprocessing
+
+# raw data: 2 input locations, 200 samples each, 1 isotope
+raw_input = [
+    np.ones((200, 1)) * 1.5,   # location 0: 1.5 kg/hr
+    np.ones((200, 1)) * 0.8,   # location 1: 0.8 kg/hr
+]
+input_times = [
+    np.arange(200, dtype=float),
+    np.arange(200, dtype=float),
+]
+
+# error: 2 % random, 1 % systematic for each location
+error_matrix = np.array([[0.02, 0.01], [0.02, 0.01]])
+
+# simulate 1000 iterations of measurement error
+result = Preprocessing.SimErrors(
+    rawData=raw_input,
+    ErrorMatrix=error_matrix,
+    iterations=1000,
+    times=input_times,
+    calibrationPeriod=[50.0, 50.0],  # recalibrate every 50 time units
+)
+
+print(result[0].shape)  # (1000, 200) — iterations × samples
+```
+
+---
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="MBArea" icon="cube" href="/api/mbarea">
+    Calls FormatInput and SimErrors automatically during construction and test execution.
+  </Card>
+  <Card title="AuxFunctions" icon="wrench" href="/api/aux-functions">
+    Integration and covariance utilities that consume the output of SimErrors.
+  </Card>
+  <Card title="Concepts: error propagation" icon="book" href="/concepts/error-propagation">
+    Mathematical background for the multiplicative error model.
+  </Card>
+  <Card title="Concepts: data formats" icon="table" href="/concepts/data-formats">
+    Expected array shapes and conventions for MAPIT data.
+  </Card>
+</CardGroup>

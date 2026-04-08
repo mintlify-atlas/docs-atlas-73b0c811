@@ -1,0 +1,148 @@
+---
+title: "Threshold optimization"
+description: "Optimize detection thresholds for safeguards statistical tests"
+---
+
+Threshold optimization sets alarm thresholds for safeguards statistical tests (SITMUF, Page's Trend Test, GEMUF, etc.) to achieve a target false alarm rate under the null hypothesis (no diversion).
+
+## How it works
+
+The threshold for a given test is determined empirically using Monte Carlo simulation:
+
+1. Run many iterations of the test statistic under the **null hypothesis** (true data, no diversion scenario)
+2. Collect the distribution of the test statistic values across all iterations
+3. Set the threshold at the desired quantile of that distribution
+
+For example, to achieve a **5% false alarm rate**, set the threshold at the **95th percentile** of the null distribution. Under normal operations, only 5% of runs will produce a test statistic that exceeds this threshold.
+
+The more iterations you run, the more accurately the quantile estimates the true threshold. A minimum of several thousand iterations is recommended for production threshold studies.
+
+## Basic threshold derivation
+
+```python
+import numpy as np
+from MAPIT.core.StatsProcessor import MBArea
+
+# Run under null hypothesis (normal operations, no diversion)
+mba = MBArea(
+    rawInput=raw_input,
+    rawInventory=raw_inventory,
+    rawOutput=raw_output,
+    rawInputTimes=raw_input_times,
+    rawInventoryTimes=raw_inventory_times,
+    rawOutputTimes=raw_output_times,
+    inputErrorMatrix=input_error_matrix,
+    inventoryErrorMatrix=inventory_error_matrix,
+    outputErrorMatrix=output_error_matrix,
+    mbaTime=30,
+    inputTypes=['continuous'],
+    outputTypes=['continuous'],
+    inputCalibrationPeriod=[None],
+    inventoryCalibrationPeriod=[None],
+    outputCalibrationPeriod=[None],
+    iterations=10000,
+)
+
+page = mba.calcPageTT()
+
+# page has shape [iterations, timesteps]
+# Take the maximum value over time for each iteration
+# This represents the worst-case alarm level for each simulated run
+max_page = page.max(axis=1)   # shape [iterations]
+
+# 95th percentile → 5% false alarm rate
+threshold = np.quantile(max_page, 0.95)
+print(f"Page's test threshold (5% FAR): {threshold:.4f}")
+```
+
+## Deriving thresholds for multiple tests
+
+You can derive thresholds for all tests in a single pass by calling each test method on the same `MBArea` object:
+
+```python
+import numpy as np
+from MAPIT.core.StatsProcessor import MBArea
+
+mba = MBArea(
+    ...,
+    iterations=10000,
+)
+
+# Run all tests
+muf    = mba.calcMUF()
+semuf, _, _, _ = mba.calcSEMUF()
+sitmuf = mba.calcSITMUF()
+page   = mba.calcPageTT()
+
+# Derive thresholds at 95th percentile (5% FAR)
+alpha = 0.95
+
+thresholds = {
+    'MUF':    np.quantile(mba.MUF.max(axis=1), alpha),
+    'SEMUF':  np.quantile(mba.SEMUF.max(axis=1), alpha),
+    'SITMUF': np.quantile(mba.SITMUF.max(axis=1), alpha),
+    'Page':   np.quantile(mba.Page.max(axis=1), alpha),
+}
+
+for test, value in thresholds.items():
+    print(f"{test:10s}: {value:.4f}")
+```
+
+## Page's Trend Test — K parameter
+
+Page's Trend Test uses a parameter `K` that controls the test's sensitivity to gradual trends versus single large anomalies. The default value is `K=0.5`, which is the standard value from the safeguards literature.
+
+The `K` parameter is set in `StatsTests.PageTrendTest` and is not currently exposed directly through `MBArea.calcPageTT()`. It can be adjusted by calling `StatsTests.PageTrendTest` directly if needed.
+
+```python
+from MAPIT.core import StatsTests as Tests
+from MAPIT.core import AuxFunctions
+
+# If you need a custom K value, call PageTrendTest directly
+MBPs = AuxFunctions.getMBPs(
+    mba.processedInputTimes,
+    mba.processedInventoryTimes,
+    mba.processedOutputTimes,
+    mba.mbaTime,
+)
+
+page_custom_k = Tests.PageTrendTest(
+    inQty=mba.SITMUF,
+    MBP=mba.mbaTime,
+    MBPs=MBPs,
+    K=1.0,     # custom K value
+)
+```
+
+## Using parallel processing for large studies
+
+<Tip>
+  Threshold optimization benefits most from large iteration counts (10,000–100,000+). Use `dopar=True` with an appropriate `ncpu` and `nbatch` to reduce computation time for these studies. See [Parallel processing](/guides/parallel-processing) for configuration details.
+</Tip>
+
+```python
+mba = MBArea(
+    ...,
+    iterations=50000,
+    dopar=True,
+    ncpu=8,
+    nbatch=500,
+)
+
+page = mba.calcPageTT()
+threshold = np.quantile(page.max(axis=1), 0.95)
+```
+
+## Evaluating detection probability
+
+Once you have a threshold derived from the null hypothesis, you can evaluate detection probability by running the same analysis on **diversion scenarios** and measuring what fraction of runs exceed the threshold:
+
+```python
+# mba_diversion uses the same structure but with a modified
+# inventory/output that simulates material removal
+page_diversion = mba_diversion.calcPageTT()
+
+# Detection probability = fraction of runs that trigger an alarm
+detection_prob = (page_diversion.max(axis=1) > threshold).mean()
+print(f"Detection probability: {detection_prob:.2%}")
+```

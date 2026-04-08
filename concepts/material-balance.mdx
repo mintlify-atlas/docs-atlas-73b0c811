@@ -1,0 +1,139 @@
+---
+title: "Material balance"
+description: "Understanding material balance areas, balance periods, and the MUF equation"
+---
+
+A **Material Balance Area (MBA)** is a defined physical region within a nuclear facility — such as a processing line, storage area, or conversion stage — where all nuclear material entering, leaving, and residing in the area can be measured and accounted for. MBAs are a fundamental construct in nuclear safeguards: inspectors and operators use them to detect potential diversion or loss of nuclear material by verifying that the books balance.
+
+MAPIT models an MBA using the `MBArea` class (`StatsProcessor.py`), which holds all measurement data and configuration for a single accountancy region.
+
+## The MUF equation
+
+The central quantity computed for any MBA is the **Material Unaccounted For (MUF)**, also called the Inventory Difference (ID):
+
+```
+MUF_t = I_t - O_t - (C_t - C_{t-1})
+```
+
+Where:
+
+| Symbol | Meaning |
+|--------|---------|
+| `I_t` | Total input to the MBA during balance period `t` |
+| `O_t` | Total output from the MBA during balance period `t` |
+| `C_t` | Inventory (container contents) at the end of period `t` |
+| `C_{t-1}` | Inventory at the end of the previous period |
+
+<Note>
+  The symbol `C` (for "container") is used for inventory rather than `I` to avoid ambiguous notation with input `I`.
+</Note>
+
+A non-zero MUF does not necessarily indicate diversion — measurement uncertainty alone produces non-zero values. The statistical tests in MAPIT are designed to distinguish genuine anomalies from expected measurement noise.
+
+## Material Balance Period
+
+The **Material Balance Period (MBP)** — set via the `mbaTime` parameter on `MBArea` — is the time interval over which a single material balance is computed. After each MBP elapses, MAPIT accumulates inputs and outputs for that period, takes inventory snapshots at the start and end, and computes one MUF value.
+
+Choosing an appropriate MBP involves a tradeoff:
+
+- **Short MBP**: more frequent balances, earlier anomaly detection, but higher statistical noise per balance
+- **Long MBP**: smoother statistics, but slower to detect a developing loss
+
+The total number of balance periods computed is:
+
+```python
+import numpy as np
+
+MBPs = np.ceil(timeSteps / MBP)
+```
+
+where `timeSteps` is derived from the maximum timestamp across all input, inventory, and output time series.
+
+## Inputs, inventories, and outputs
+
+MAPIT distinguishes three types of measurement locations, and treats them differently in the MUF calculation:
+
+<AccordionGroup>
+  <Accordion title="Inputs and outputs — flow measurements">
+    Inputs and outputs represent **flows** of material (e.g., material fed into a process or product removed from it). Their units are rate-based — typically **kg/s** or similar — so MAPIT **integrates** them over the balance period to convert to total mass.
+
+    ```python
+    # Continuous flow: integrated via the trapezoidal rule
+    MUF[:, i * MBP:(i + 1) * MBP] += trapSum(logicalInterval, times[j], values[j])
+
+    # Discrete transfer: summed directly
+    MUF[:, i * MBP:(i + 1) * MBP] += values[j][:, logicalInterval].sum(axis=1)
+    ```
+
+    Each location in `rawInput` and `rawOutput` is a list entry of shape `[M, N]` where `M` is the number of samples and `N` is the isotopic dimension (use `N=1` for single-isotope analysis).
+  </Accordion>
+
+  <Accordion title="Inventories — mass measurements">
+    Inventories represent the **mass currently held** at a location (e.g., a process vessel or storage container). Their units are already mass (e.g., **kg**), so MAPIT does **not** integrate them. Instead, it computes the change in inventory between the start and end of each balance period:
+
+    ```python
+    # Delta inventory over balance period i
+    MUF -= (inventory[j][:, endIdx] - inventory[j][:, startIdx])
+    ```
+
+    The start and end indices are found by nearest-neighbor lookup on the inventory timestamps:
+
+    ```python
+    startIdx = np.abs(inventoryTimes[j] - MBP * (i - 1)).argmin()
+    endIdx   = np.abs(inventoryTimes[j] - MBP * i).argmin()
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Discrete vs continuous measurement types
+
+Each input and output location must be classified as either `'continuous'` or `'discrete'`. This is passed via the `inputTypes` and `outputTypes` parameters:
+
+| Type | Description | Integration method |
+|------|-------------|-------------------|
+| `'continuous'` | Flow meter, sensor stream — value represents a rate | Trapezoidal integration |
+| `'discrete'` | Batch transfer, shipment — each record is a total quantity | Direct summation |
+
+<Warning>
+  Supplying the wrong measurement type will produce incorrect MUF values. A continuous flow incorrectly treated as discrete will not be integrated, leading to artificially small material balances.
+</Warning>
+
+```python
+from MAPIT.core.StatsProcessor import MBArea
+
+area = MBArea(
+    rawInput=[input_loc1, input_loc2],
+    rawInventory=[inv_loc1],
+    rawOutput=[output_loc1],
+    rawInputTimes=[t_in1, t_in2],
+    rawInventoryTimes=[t_inv1],
+    rawOutputTimes=[t_out1],
+    inputErrorMatrix=...,
+    inventoryErrorMatrix=...,
+    outputErrorMatrix=...,
+    mbaTime=86400,          # 1-day balance period
+    inputTypes=['continuous', 'discrete'],
+    outputTypes=['continuous'],
+)
+```
+
+## Non-uniform sampling times
+
+MAPIT does not require all locations to share the same sampling schedule. Each location has its own independent time array (`rawInputTimes`, `rawInventoryTimes`, `rawOutputTimes`), and the MUF calculation uses logical indexing to select only samples that fall within each balance period:
+
+```python
+logicalInterval = np.logical_and(
+    processedInputTimes[j] >= MBP * (i - 1),
+    processedInputTimes[j] <= MBP * i
+)
+```
+
+The total number of MUF timesteps is determined by the **maximum** timestamp observed across all locations:
+
+```python
+timeSteps = np.round(np.max([maxInputTime, maxInventoryTime, maxOutputTime]))
+```
+
+<Tip>
+  MAPIT does not assume a zero value for a location before its time series begins. If a location's data starts at `t=800`, MUF cannot be computed before `t=800`. Pad your arrays with explicit zero values at earlier times if that assumption is physically valid for your facility.
+</Tip>

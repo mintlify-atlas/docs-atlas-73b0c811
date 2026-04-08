@@ -1,0 +1,41 @@
+---
+title: "Changelog"
+description: "Version history and release notes for MAPIT"
+---
+
+MAPIT follows a biannual release cadence. If you have immediate needs that need to be addressed between releases, please open an issue or contact the team directly.
+
+<Note>
+  MAPIT is currently in **Beta** (Development Status :: 4 - Beta). You may encounter bugs and errors. Help improve the project by reporting them on the [GitHub issue tracker](https://github.com/sandialabs/MAPIT/issues).
+</Note>
+
+## v1.5.13-beta
+
+**Current release**
+
+- Python compatibility: `>3.8`, tested on 3.9, 3.10, and 3.11
+- Platform support: `linux-64`, `win-64`, `macos-64`
+- Installation via conda (recommended): `conda install mapit -c conda-forge`
+- Installation via pip from source: `pip install git+https://github.com/sandialabs/MAPIT.git`
+
+## v1.40.0-beta
+
+<Note>
+  **Breaking API changes in this release.** The API was modified to accommodate a parallel processing capability. Code written against earlier versions of the MAPIT API will require updates. See the [API documentation](https://sandialabs.github.io/MAPIT/apidocs.html) for full details.
+</Note>
+
+### Breaking changes
+
+The `MBArea` interface was updated with three new parameters to support parallel processing:
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `dopar` | `bool` | Enable parallel processing |
+| `ncpu` | `int` | Number of CPU threads to use |
+| `nbatch` | `int` | Number of batches for parallel execution |
+
+Parallel execution is implemented using `concurrent.futures.ThreadPoolExecutor`. If you are calling `MBArea` without these arguments, you must review your call sites and update them to match the new signature.
+
+### Migration guide
+
+Update any existing `MBArea` calls to include the new parameters explicitly, or pass them as keyword arguments with their default values to preserve previous behavior. Refer to the [API documentation](https://sandialabs.github.io/MAPIT/apidocs.html) for the full updated signature.

@@ -1,0 +1,90 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "MAPIT",
+  "projectDescription": "MAPIT (Material Accountancy Performance Indicator Toolkit) is a Python library for safeguards analysis of nuclear bulk materials, providing automated statistical tests, error propagation, and both GUI and API interfaces.",
+  "theme": "palm",
+  "primaryColor": "#239ec3",
+  "lightColor": "#82c5db",
+  "darkColor": "#241c20",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Concepts",
+            "pages": [
+              "concepts/material-balance",
+              "concepts/statistical-tests",
+              "concepts/error-propagation",
+              "concepts/data-formats"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/using-the-api",
+              "guides/using-the-gui",
+              "guides/parallel-processing",
+              "guides/threshold-optimization",
+              "guides/data-export"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/changelog",
+              "reference/license"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core",
+            "pages": [
+              "api/mbarea",
+              "api/stats-tests",
+              "api/preprocessing",
+              "api/aux-functions"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Automated calculation of MUF, SEMUF, CUMUF, SITMUF, GEMUF, and Page's Trend Test",
+    "Flexible I/O supporting CSV and .mat file formats with non-uniform sample times",
+    "Automated error propagation with configurable random and systematic error matrices",
+    "Parallel processing support via concurrent.futures for large Monte Carlo analyses",
+    "Graphical user interface with light/dark themes and accessibility features",
+    "Threshold optimization tools for safeguards performance analysis",
+    "Visualization and data export capabilities",
+    "Tutorial dataset from Separations and Safeguards Performance Model (SSPM)"
+  ],
+  "publicApiSurface": [
+    "MAPIT.core.StatsProcessor.MBArea",
+    "MAPIT.core.StatsTests.MUF",
+    "MAPIT.core.StatsTests.CUMUF",
+    "MAPIT.core.StatsTests.SEMUF",
+    "MAPIT.core.StatsTests.SITMUF",
+    "MAPIT.core.StatsTests.PageTrendTest",
+    "MAPIT.core.StatsTests.GEMUF_V1",
+    "MAPIT.core.StatsTests.GEMUF_V5B3",
+    "MAPIT.core.Preprocessing.FormatInput",
+    "MAPIT.core.Preprocessing.SimErrors",
+    "MAPIT.core.AuxFunctions.trapSum",
+    "MAPIT.core.AuxFunctions.calcCovMat"
+  ]
+}

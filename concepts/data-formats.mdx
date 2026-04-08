@@ -1,0 +1,288 @@
+---
+title: "Data formats"
+description: "Supported file formats and data structure requirements for MAPIT"
+---
+
+MAPIT accepts measurement data in two file formats and requires a specific in-memory structure when using the Python API directly. Understanding these formats is a prerequisite for running any analysis.
+
+## Supported file formats
+
+<CardGroup cols={2}>
+  <Card title="CSV (.csv)" icon="file-csv">
+    One CSV file per measurement location. Comma-delimited, loaded with `numpy.loadtxt`. Separate directories for inputs, inventories, and outputs.
+  </Card>
+  <Card title="MATLAB (.mat)" icon="file">
+    A single `.mat` file containing all locations. Fields `'in'`, `'inv'`, and `'out'` (or `'invn'`, `'outn'` in some variants), each with `'data'` and `'time'` sub-fields.
+  </Card>
+</CardGroup>
+
+## API data structure
+
+When using MAPIT programmatically (not through the GUI), data is passed as Python lists of NumPy arrays. The structure is the same for inputs, inventories, and outputs.
+
+### Data arrays
+
+Each of `rawInput`, `rawInventory`, and `rawOutput` is a **list of 2D ndarrays**:
+
+```
+rawInput = [array_location_1, array_location_2, ...]
+```
+
+Each array has shape `[M, N]` where:
+
+| Dimension | Meaning |
+|-----------|---------|
+| `M` | Number of samples (timesteps) at this location |
+| `N` | Number of isotopes / elements tracked |
+
+For single-isotope analysis, each array is `[M, 1]`.
+
+```python
+import numpy as np
+
+# Two input locations, single isotope, different sample counts
+rawInput = [
+    np.array([[1.2], [1.5], [1.3], [1.4]]),   # Location 1: 4 samples
+    np.array([[0.8], [0.9]]),                   # Location 2: 2 samples
+]
+```
+
+### Time arrays
+
+Each of `rawInputTimes`, `rawInventoryTimes`, and `rawOutputTimes` is a **list of 1D or column ndarrays**:
+
+```
+rawInputTimes = [times_location_1, times_location_2, ...]
+```
+
+Each time array has the same number of entries as the corresponding data array (one timestamp per sample). Times are in consistent units (e.g., seconds) and need not start at zero.
+
+```python
+rawInputTimes = [
+    np.array([100, 200, 300, 400]),   # Location 1 timestamps
+    np.array([150, 350]),              # Location 2 timestamps
+]
+```
+
+### Shape consistency requirement
+
+The length of each time array must match the number of rows in the corresponding data array:
+
+```python
+# These assertions must hold for all locations j
+assert len(inputAppliedError) == len(processedInputTimes)
+assert inputAppliedError[j].shape[0] == processedInputTimes[j].shape[0]
+```
+
+<Warning>
+  MAPIT does not check that all locations share the same number of samples or time range. Each location can have a completely independent sampling schedule. The MUF calculation handles non-uniform times automatically via interval-based indexing.
+</Warning>
+
+## Non-uniform sample times
+
+Different locations can have different sampling schedules — a key design feature of MAPIT. For example, a flow meter may produce readings every second while a manual inventory takes place weekly.
+
+MAPIT handles this internally by selecting samples within each balance period using logical indexing:
+
+```python
+logicalInterval = np.logical_and(
+    processedInputTimes[j] >= MBP * (i - 1),
+    processedInputTimes[j] <= MBP * i
+)
+```
+
+For inventory locations, MAPIT uses nearest-neighbor lookup to find the snapshot closest to each balance period boundary:
+
+```python
+startIdx = np.abs(inventoryTimes[j] - MBP * (i - 1)).argmin()
+endIdx   = np.abs(inventoryTimes[j] - MBP * i).argmin()
+```
+
+## Data offset and rebasing
+
+Two preprocessing options are available to trim data before analysis:
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `dataOffset` | `int` | Exclude all data before this timestamp. Useful for skipping startup or commissioning data. |
+| `rebaseToZero` | `bool` | If `True`, rebase timestamps after the offset so that `t = dataOffset` becomes `t = 0`. |
+
+```python
+from MAPIT.core.StatsProcessor import MBArea
+
+area = MBArea(
+    ...
+    dataOffset=273,       # Exclude data before t=273
+    rebaseToZero=True,    # t=274 becomes t=1, t=275 becomes t=2, etc.
+)
+```
+
+If `dataOffset` exceeds the maximum time for a given location, that location is **removed entirely** from the analysis with a printed warning.
+
+## CSV format
+
+<Accordion title="CSV loading details">
+  For CSV data, MAPIT expects:
+
+  - One file per measurement location
+  - Comma-delimited values (`delimiter=','`)
+  - Loaded via `numpy.loadtxt`
+  - Files sorted alphabetically — sort order determines location index
+
+  ```python
+  import numpy as np
+  import os
+
+  # Files loaded in sorted order within each directory
+  for i, filename in enumerate(sorted(os.listdir(input_dir))):
+      filepath = os.path.join(input_dir, filename)
+      data = np.loadtxt(filepath, delimiter=',')
+  ```
+
+  **Directory layout example:**
+
+  ```
+  data/
+  ├── inputs/
+  │   ├── location_01.csv
+  │   └── location_02.csv
+  ├── inventories/
+  │   └── vessel_01.csv
+  └── outputs/
+      ├── product_01.csv
+      └── waste_01.csv
+  ```
+
+  <Note>
+    CSV files do not contain time information — time arrays must be provided separately when using the Python API directly. In the MAPIT GUI, time columns are handled via the import wizard.
+  </Note>
+
+  If a CSV file contains a single column (single isotope), the data may be loaded as a 1D array `(M,)` rather than `(M, 1)`. MAPIT handles this automatically in `FormatInput`:
+
+  ```python
+  if len(np.shape(rawInput[i])) != 2:
+      rawInput[i] = np.expand_dims(rawInput[i], axis=1)
+  ```
+</Accordion>
+
+## MATLAB format
+
+<Accordion title="MAT file structure">
+  For MATLAB data, all locations are stored in a single `.mat` file with the following structure:
+
+  ```
+  file.mat
+  ├── in         (inputs)
+  │   ├── data   — cell array, one entry per location
+  │   └── time   — cell array, one entry per location
+  ├── invn       (inventories)
+  │   ├── data
+  │   └── time
+  └── outn       (outputs)
+      ├── data
+      └── time
+  ```
+
+  Each `data` cell contains an array for one location; each `time` cell contains the corresponding timestamps.
+
+  ```python
+  from scipy.io import loadmat
+
+  G = loadmat('facility_data.mat')
+
+  # Number of input locations
+  n_inputs = G['in']['data'][0].shape[0]
+
+  # Load all input locations
+  inputs = []
+  input_times = []
+  for i in range(n_inputs):
+      inputs.append(G['in']['data'][0][i])
+      input_times.append(G['in']['time'][0][i])
+  ```
+
+  <Tip>
+    The GUI uses `'invn'` and `'outn'` as the field names for inventories and outputs respectively (not `'inv'` and `'out'`). Match this naming when creating `.mat` files for use with the GUI.
+  </Tip>
+</Accordion>
+
+## Full API example
+
+<CodeGroup>
+```python Single isotope
+import numpy as np
+from MAPIT.core.StatsProcessor import MBArea
+
+# Simulate some data (normally loaded from files)
+n_samples = 500
+t = np.arange(n_samples, dtype=float)
+
+rawInput      = [np.random.rand(n_samples, 1) * 1.0]   # 1 input location
+rawInventory  = [np.random.rand(n_samples, 1) * 10.0]  # 1 inventory location
+rawOutput     = [np.random.rand(n_samples, 1) * 0.9]   # 1 output location
+
+rawInputTimes      = [t.copy()]
+rawInventoryTimes  = [t.copy()]
+rawOutputTimes     = [t.copy()]
+
+inputEM    = np.array([[0.005, 0.010]])
+inventoryEM = np.array([[0.003, 0.008]])
+outputEM   = np.array([[0.006, 0.012]])
+
+area = MBArea(
+    rawInput=rawInput,
+    rawInventory=rawInventory,
+    rawOutput=rawOutput,
+    rawInputTimes=rawInputTimes,
+    rawInventoryTimes=rawInventoryTimes,
+    rawOutputTimes=rawOutputTimes,
+    inputErrorMatrix=inputEM,
+    inventoryErrorMatrix=inventoryEM,
+    outputErrorMatrix=outputEM,
+    mbaTime=50,
+    inputTypes=['continuous'],
+    outputTypes=['continuous'],
+    iterations=100,
+)
+
+MUF = area.calcMUF()
+print(MUF.shape)  # (100, 500)
+```
+
+```python Multiple locations, non-uniform times
+import numpy as np
+from MAPIT.core.StatsProcessor import MBArea
+
+# Locations with different sampling rates
+t_fast = np.arange(1000, dtype=float)           # 1000 samples
+t_slow = np.arange(0, 1000, 10, dtype=float)    # 100 samples (every 10 steps)
+
+rawInput = [
+    np.random.rand(1000, 1) * 2.0,   # fast-sampled input
+    np.random.rand(100, 1) * 1.5,    # slow-sampled input
+]
+rawInputTimes = [t_fast, t_slow]
+
+rawInventory = [np.random.rand(100, 1) * 20.0]
+rawInventoryTimes = [t_slow]
+
+rawOutput = [np.random.rand(1000, 1) * 1.8]
+rawOutputTimes = [t_fast]
+
+area = MBArea(
+    rawInput=rawInput,
+    rawInventory=rawInventory,
+    rawOutput=rawOutput,
+    rawInputTimes=rawInputTimes,
+    rawInventoryTimes=rawInventoryTimes,
+    rawOutputTimes=rawOutputTimes,
+    inputErrorMatrix=np.array([[0.005, 0.01], [0.008, 0.015]]),
+    inventoryErrorMatrix=np.array([[0.003, 0.008]]),
+    outputErrorMatrix=np.array([[0.006, 0.012]]),
+    mbaTime=100,
+    inputTypes=['continuous', 'continuous'],
+    outputTypes=['continuous'],
+    iterations=50,
+)
+```
+</CodeGroup>

@@ -1,0 +1,263 @@
+---
+title: "Error propagation"
+description: "How MAPIT models measurement uncertainty using random and systematic errors"
+---
+
+Measurement uncertainty is central to safeguards analysis: every sensor reading, flow meter integration, and inventory assay carries some error. MAPIT models this uncertainty using a **multiplicative error model** that separates random (independent) noise from systematic (correlated) bias.
+
+## The measurement error model
+
+MAPIT uses the classical multiplicative model:
+
+```
+M_{i,j} = T * (1 + R_{i,j} + S_j)
+```
+
+Where:
+
+| Symbol | Meaning |
+|--------|---------|
+| `M_{i,j}` | Observed measurement at time `i`, location `j` |
+| `T` | True (ground truth) value |
+| `R_{i,j}` | Random error at time `i`, location `j` |
+| `S_j` | Systematic error at location `j` (constant across time) |
+
+The error terms are drawn from normal distributions:
+
+```
+R_{i,j} ~ Normal(0, delta_R_j^2)    # per-measurement
+S_j      ~ Normal(0, delta_S_j^2)    # per-calibration period
+```
+
+## The ErrorMatrix
+
+All error specifications are provided via `ErrorMatrix` — a 2D NumPy array of shape `[M, 2]`:
+
+- **Rows (`M`):** one row per measurement location
+- **Column 0:** relative random standard deviation (RSD) for that location
+- **Column 1:** relative systematic standard deviation (RSD) for that location
+
+```python
+import numpy as np
+
+# Example: 2 inputs, 1 inventory, 2 outputs
+# Stacking order: [inputs, inventories, outputs]
+ErrorMatrix = np.array([
+    [0.005, 0.010],   # Input 1:     0.5% random, 1.0% systematic
+    [0.008, 0.015],   # Input 2:     0.8% random, 1.5% systematic
+    [0.002, 0.005],   # Inventory 1: 0.2% random, 0.5% systematic
+    [0.010, 0.020],   # Output 1:    1.0% random, 2.0% systematic
+    [0.007, 0.012],   # Output 2:    0.7% random, 1.2% systematic
+])
+```
+
+<Warning>
+  The row ordering is critical. Rows must be stacked as **inputs first, then inventories, then outputs** — matching the order of locations in `rawInput`, `rawInventory`, and `rawOutput`. A mismatch will silently apply the wrong error to the wrong location.
+</Warning>
+
+When using the `MBArea` class, you supply three separate error matrices and MAPIT stacks them internally:
+
+```python
+from MAPIT.core.StatsProcessor import MBArea
+
+area = MBArea(
+    inputErrorMatrix=np.array([[0.005, 0.010],
+                                [0.008, 0.015]]),
+    inventoryErrorMatrix=np.array([[0.002, 0.005]]),
+    outputErrorMatrix=np.array([[0.010, 0.020],
+                                [0.007, 0.012]]),
+    ...
+)
+# Internally: totalErrorMatrix = vstack([inputEM, inventoryEM, outputEM])
+```
+
+## Random vs systematic errors
+
+<AccordionGroup>
+  <Accordion title="Random errors">
+    Random errors are **independent across measurements**. Each reading at each time step draws a fresh random variate from `Normal(0, delta_R^2)`. They tend to average out over many measurements or long integration periods.
+
+    In the error propagation code:
+
+    ```python
+    randRSD = np.random.normal(
+        size=(batchSize, n_samples, 1),
+        loc=0,
+        scale=ErrorMatrix[loc, 0]   # column 0 = random RSD
+    )
+    ```
+  </Accordion>
+
+  <Accordion title="Systematic errors">
+    Systematic errors represent a **calibration bias** that is constant across all measurements taken during a calibration period. All readings from a given instrument between calibrations share the same systematic error variate.
+
+    In the error propagation code:
+
+    ```python
+    # Without calibration period: single bias for the entire dataset
+    sysRSD = np.random.normal(
+        size=(batchSize, 1, 1),
+        loc=0,
+        scale=ErrorMatrix[loc, 1]   # column 1 = systematic RSD
+    )
+
+    # With calibration period: new bias drawn for each calibration segment
+    for seg in tSegs:
+        idx1 = np.argmin(np.abs(times[loc] - seg))
+        sysRSD[:, idx0:idx1, 0] *= np.random.normal(
+            size=(batchSize, 1),
+            loc=0,
+            scale=ErrorMatrix[loc, 1]
+        )
+        idx0 = idx1
+    ```
+
+    Systematic errors are responsible for the covariance structure between successive MUF values — they introduce correlation that SITMUF is designed to remove.
+  </Accordion>
+</AccordionGroup>
+
+## Calibration periods
+
+Calibration periods control how frequently systematic errors are "reset." Each location type has its own calibration period list:
+
+| Parameter | Applies to |
+|-----------|-----------|
+| `inputCalibrationPeriod` | Input locations |
+| `inventoryCalibrationPeriod` | Inventory locations |
+| `outputCalibrationPeriod` | Output locations |
+
+Each is a list of floats with one entry per location (matching the order of locations in the corresponding data list).
+
+```python
+area = MBArea(
+    ...
+    # Input 1 calibrates every 30 days, Input 2 every 90 days
+    inputCalibrationPeriod=[30, 90],
+    # Single inventory location calibrates every 60 days
+    inventoryCalibrationPeriod=[60],
+    # Output 1 every 45 days, Output 2 every 45 days
+    outputCalibrationPeriod=[45, 45],
+)
+```
+
+If `calibrationPeriod` is `None` for a location, MAPIT applies a **single systematic error variate** that persists for the entire dataset duration.
+
+## How SEMUF uses ErrorMatrix
+
+The SEMUF calculation analytically propagates the ErrorMatrix uncertainties into MUF variance — without relying on the Monte Carlo samples. For inputs and outputs, the variance contribution from location `j` in balance period `i` is:
+
+```
+VR_j = (observed_value_j)^2 * ErrorMatrix[j, 0]^2    # random component
+VS_j = (observed_value_j)^2 * ErrorMatrix[j, 1]^2    # systematic component
+```
+
+For inventories, both the beginning and ending snapshots contribute:
+
+```
+# First balance period (no prior inventory available)
+VR = inventory[endIdx]^2 * ErrorMatrix[row, 0]^2
+
+# All subsequent periods
+VR = (inventory[startIdx]^2 + inventory[endIdx]^2) * ErrorMatrix[row, 0]^2
+```
+
+The total SEMUF is the square root of the combined variance:
+
+```
+SEMUF = sqrt(sum(VR + VS) over all input locations
+           + sum(VR + VS) over all inventory locations
+           + sum(VR + VS) over all output locations)
+```
+
+## SEMUFContribR and SEMUFContribS
+
+MAPIT returns the per-location variance contributions separately, which makes it possible to identify which measurement location is the dominant source of uncertainty:
+
+| Return value | Shape | Description |
+|---|---|---|
+| `SEMUFContribR` | `[j, l, n]` | Random variance contribution per location per balance period |
+| `SEMUFContribS` | `[j, l, n]` | Systematic variance contribution per location per balance period |
+
+`j` = iterations, `l` = total locations (inputs + inventories + outputs in stacked order), `n` = number of balance periods.
+
+```python
+SEMUF, contribR, contribS, observed = mba.calcSEMUF()
+
+# Identify dominant random uncertainty source in period 1:
+dominant_loc = contribR[0, :, 1].argmax()
+```
+
+## SEMUFAI — SEMUF normalized by Active Inventory
+
+`SEMUFAI` expresses SEMUF as a percentage of the **Active Inventory** (the total material throughput in the MBA):
+
+```
+SEMUFAI = SEMUF / ActiveInventory * 100
+```
+
+This normalization makes it easier to compare uncertainty across facilities or time periods with different throughput levels.
+
+```python
+# Must calculate SEMUF and ActiveInventory first
+SEMUFAI, SEMUFAIContribR, SEMUFAIContribS = mba.calcSEMUFAI()
+```
+
+## Covariance matrix
+
+MAPIT builds a covariance matrix internally for use by SITMUF and GEMUF. The covariance matrix captures the statistical correlation between MUF values in different balance periods — primarily driven by systematic errors that persist across periods.
+
+The covariance matrix has shape `[M, N, N]` where `M` is the number of iterations and `N` is the number of balance periods. It is computed via `AuxFunctions.calcCovMat` and stored as `mba.covmatrix`.
+
+SITMUF uses it to decorrelate the MUF sequence:
+
+```python
+V = np.linalg.cholesky(covmatrix)
+SITMUF = np.linalg.inv(V) @ MUF_IDs
+```
+
+GEMUF uses it as the weight matrix in a quadratic form:
+
+```python
+ZG = IDs.T @ np.linalg.inv(covmatrix) @ IDs
+```
+
+## Example: constructing an ErrorMatrix
+
+For a simple facility with 2 input locations, 1 inventory location, and 2 output locations:
+
+```python
+import numpy as np
+from MAPIT.core.StatsProcessor import MBArea
+
+# Error specifications per location
+# Format: [random_RSD, systematic_RSD]
+inputEM = np.array([
+    [0.005, 0.010],   # Input 1: feed line flow meter
+    [0.008, 0.015],   # Input 2: recycle stream meter
+])
+
+inventoryEM = np.array([
+    [0.003, 0.008],   # Inventory 1: process vessel assay
+])
+
+outputEM = np.array([
+    [0.006, 0.012],   # Output 1: product stream meter
+    [0.010, 0.020],   # Output 2: waste line meter
+])
+
+area = MBArea(
+    rawInput=[in1_data, in2_data],
+    rawInventory=[inv1_data],
+    rawOutput=[out1_data, out2_data],
+    rawInputTimes=[t_in1, t_in2],
+    rawInventoryTimes=[t_inv1],
+    rawOutputTimes=[t_out1, t_out2],
+    inputErrorMatrix=inputEM,
+    inventoryErrorMatrix=inventoryEM,
+    outputErrorMatrix=outputEM,
+    mbaTime=86400,
+    inputTypes=['continuous', 'continuous'],
+    outputTypes=['continuous', 'continuous'],
+    iterations=1000,
+)
+```

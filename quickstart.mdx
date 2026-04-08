@@ -1,80 +1,186 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Run your first safeguards analysis with MAPIT"
 ---
 
-## Get started in three steps
+This guide walks through a complete safeguards analysis using the MAPIT Python API. You will create a material balance area with synthetic measurement data, propagate errors through Monte Carlo simulation, and run the standard suite of statistical tests.
 
-Get your documentation site running locally and make your first customization.
+<Tip>
+  A realistic tutorial dataset generated from a Separations and Safeguards Performance Model (SSPM) fuel fabrication model is available in the [MAPIT-tools repository](https://github.com/sandialabs/MAPIT-tools). The repository also includes guided exercises that walk through analysis of that dataset.
+</Tip>
 
-### Step 1: Set up your local environment
+## Complete example
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Steps>
+  <Step title="Import and set up data">
+    Import NumPy and the `MBArea` class. Then define your time series data as lists of 2D NumPy arrays — one array per measurement location.
 
-### Step 2: Deploy your changes
+    Input and output arrays hold **rate measurements** (e.g., kg/s or kg/day) that MAPIT integrates over each material balance period. Inventory arrays hold **mass measurements** (e.g., kg) that are not integrated.
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```python
+    import numpy as np
+    from MAPIT.core.StatsProcessor import MBArea
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    # Time axis: 365 time steps (e.g., days 1–365)
+    t = np.arange(1, 366, dtype=float).reshape(-1, 1)
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    # Input: 1 location, continuous flow measurement
+    raw_input = [np.ones((365, 1)) * 10.0]   # 10 kg/day
+    input_times = [t]
 
-### Step 3: Go live
+    # Inventory: 1 location, discrete mass measurement at end of each 30-day period
+    inv_times_arr = np.arange(30, 366, 30, dtype=float).reshape(-1, 1)
+    raw_inventory = [np.ones((len(inv_times_arr), 1)) * 500.0]   # 500 kg
+    inventory_times = [inv_times_arr]
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    # Output: 1 location, continuous flow measurement
+    raw_output = [np.ones((365, 1)) * 9.5]   # 9.5 kg/day
+    output_times = [t]
+    ```
+
+    <Note>
+      The `inputTypes` and `outputTypes` parameters control how MAPIT handles each stream:
+
+      - `'continuous'` — the array holds **rate** values (flow per unit time). MAPIT integrates these using the trapezoidal rule over each material balance period.
+      - `'discrete'` — the array holds **mass** values. MAPIT sums them directly without integration.
+
+      Inventory is always treated as discrete (mass) and is never integrated.
+    </Note>
+  </Step>
+
+  <Step title="Define error matrices">
+    Error matrices specify the measurement uncertainty at each location as relative standard deviations. Each matrix has shape `[M, 2]` where `M` is the number of locations and the two columns are `[random_rsd, systematic_rsd]`.
+
+    ```python
+    # Error matrices: [random relative std, systematic relative std]
+    # One row per location
+    input_err = np.array([[0.01, 0.005]])       # 1% random, 0.5% systematic
+    inventory_err = np.array([[0.005, 0.002]])  # 0.5% random, 0.2% systematic
+    output_err = np.array([[0.01, 0.005]])       # 1% random, 0.5% systematic
+    ```
+
+    MAPIT applies a multiplicative error model: `M = T × (1 + R + S)` where `R` is drawn from `N(0, random_rsd²)` independently each time step, and `S` is drawn from `N(0, systematic_rsd²)` once per calibration period.
+  </Step>
+
+  <Step title="Create the MBArea object">
+    Construct an `MBArea` with your data, error matrices, and analysis parameters. The `mbaTime` parameter sets the material balance period — the number of time steps in each balance interval.
+
+    ```python
+    mba = MBArea(
+        rawInput=raw_input,
+        rawInventory=raw_inventory,
+        rawOutput=raw_output,
+        rawInputTimes=input_times,
+        rawInventoryTimes=inventory_times,
+        rawOutputTimes=output_times,
+        inputErrorMatrix=input_err,
+        inventoryErrorMatrix=inventory_err,
+        outputErrorMatrix=output_err,
+        mbaTime=30,                    # 30-day material balance period
+        inputTypes=['continuous'],
+        outputTypes=['continuous'],
+        iterations=100,                # 100 Monte Carlo realizations
+    )
+    ```
+
+    The constructor preprocesses your data and validates the inputs. Error application happens lazily — it runs automatically the first time you call a statistical test method.
+
+    To enable parallel processing across multiple CPU cores, pass `dopar=True` and `ncpu=<n>`:
+
+    ```python
+    mba = MBArea(
+        # ... same arguments as above ...
+        iterations=1000,
+        dopar=True,
+        ncpu=4,
+    )
+    ```
+  </Step>
+
+  <Step title="Run statistical tests">
+    Call the calculation methods in sequence. Each method stores its result as an attribute on the `mba` object and also returns the result directly.
+
+    ```python
+    # Material Unaccounted For — primary balance statistic
+    muf = mba.calcMUF()
+
+    # Standard Error of MUF — propagated measurement uncertainty
+    semuf, semuf_contrib_r, semuf_contrib_s, observed = mba.calcSEMUF()
+
+    # Cumulative MUF — running sum of MUF values
+    cumuf = mba.calcCUMUF()
+
+    # Standardized Independent Transformed MUF — decorrelated, normalized MUF
+    sitmuf = mba.calcSITMUF()
+
+    # Page's Trend Test on SITMUF — detects sustained upward trends
+    page = mba.calcPageTT()
+    ```
+
+    Methods that depend on earlier results will calculate prerequisites automatically. For example, `calcCUMUF()` calls `calcMUF()` if MUF has not yet been calculated.
+  </Step>
+
+  <Step title="Inspect the results">
+    All results are returned as NumPy arrays. The primary dimension is always `[iterations, timesteps]`.
+
+    ```python
+    print(f"MUF shape:    {muf.shape}")     # (iterations, total_timesteps)
+    print(f"SEMUF shape:  {semuf.shape}")   # (iterations, total_timesteps)
+    print(f"CUMUF shape:  {cumuf.shape}")   # (iterations, total_timesteps)
+    print(f"SITMUF shape: {sitmuf.shape}")  # (iterations, total_timesteps)
+    print(f"Page shape:   {page.shape}")    # (iterations, total_timesteps)
+
+    # Mean MUF across all Monte Carlo realizations at each timestep
+    mean_muf = muf.mean(axis=0)
+
+    # SEMUF contributions from individual locations
+    # semuf_contrib_r shape: (iterations, n_locations, n_balance_periods)
+    print(f"SEMUF random contributions shape: {semuf_contrib_r.shape}")
+
+    # Access stored results via attributes
+    print(mba.MUF is muf)       # True
+    print(mba.SITMUF is sitmuf) # True
+    ```
+
+    Results are stored as attributes (`mba.MUF`, `mba.SEMUF`, `mba.CUMUF`, `mba.SITMUF`, `mba.Page`) so you can access them at any time after the calculation runs.
+  </Step>
+</Steps>
+
+## MBArea parameter reference
+
+The key `MBArea.__init__` parameters are summarized below. See the [API reference](/api/mbarea) for the full parameter list including calibration periods and data offset options.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `rawInput` | list of ndarray `[M, N]` | Input flow measurements. M = samples, N = isotopes. |
+| `rawInventory` | list of ndarray `[M, N]` | Inventory mass measurements. Same shape convention. |
+| `rawOutput` | list of ndarray `[M, N]` | Output flow measurements. Same shape convention. |
+| `rawInputTimes` | list of ndarray `[M, 1]` | Timestamps for each input sample. |
+| `rawInventoryTimes` | list of ndarray `[M, 1]` | Timestamps for each inventory sample. |
+| `rawOutputTimes` | list of ndarray `[M, 1]` | Timestamps for each output sample. |
+| `inputErrorMatrix` | ndarray `[M, 2]` | `[random_rsd, systematic_rsd]` per input location. |
+| `inventoryErrorMatrix` | ndarray `[M, 2]` | `[random_rsd, systematic_rsd]` per inventory location. |
+| `outputErrorMatrix` | ndarray `[M, 2]` | `[random_rsd, systematic_rsd]` per output location. |
+| `mbaTime` | int | Number of time steps in one material balance period. |
+| `inputTypes` | list of str | `'continuous'` or `'discrete'` per input location. |
+| `outputTypes` | list of str | `'continuous'` or `'discrete'` per output location. |
+| `iterations` | int | Number of Monte Carlo realizations. Default: `1`. |
+| `dopar` | bool | Enable parallel processing via `concurrent.futures`. Default: `False`. |
+| `ncpu` | int | Number of CPU workers when `dopar=True`. Default: `1`. |
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Using the API" icon="code" href="/guides/using-the-api">
+    Load real data from CSV or .mat files and run a full analysis workflow
+  </Card>
+  <Card title="Parallel processing" icon="microchip" href="/guides/parallel-processing">
+    Scale Monte Carlo analyses across multiple CPU cores with dopar and ncpu
+  </Card>
+  <Card title="Statistical tests" icon="chart-line" href="/concepts/statistical-tests">
+    Understand the mathematics behind MUF, SITMUF, and Page's Trend Test
+  </Card>
+  <Card title="Error propagation" icon="arrows-to-circle" href="/concepts/error-propagation">
+    Learn how random and systematic errors are modeled and propagated
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

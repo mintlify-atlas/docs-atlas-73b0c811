@@ -1,0 +1,97 @@
+---
+title: "Using the GUI"
+description: "Launch and use the MAPIT graphical user interface"
+---
+
+MAPIT includes a full graphical user interface built with PySide6 (Qt). The GUI lets you load data, configure error matrices, run statistical tests, visualize results, and export data — all without writing any code.
+
+<Note>
+  MAPIT is an entirely offline tool. No data is transmitted or collected during use.
+</Note>
+
+## Launching the GUI
+
+After installation, launch the GUI from your terminal:
+
+```bash
+MAPIT
+```
+
+This opens the main application window. No additional arguments are required.
+
+## GUI features
+
+- **Accessibility features** for improved readability
+- **Light and dark themes** — switch between them from the application settings
+- **Flexible data import** — supports `.csv` and `.mat` file formats
+- Built-in **visualization tools** for plotting test statistics
+- **Data export** capabilities for results
+
+## Workflow
+
+<Steps>
+  <Step title="Load your data with the import wizard">
+    Use the data loading wizard (IOWizard) to import your facility data. The wizard guides you through selecting directories or files for input, inventory, and output measurement locations.
+
+    Supported file formats:
+    - **CSV** (`.csv`) — one file per measurement location
+    - **MATLAB** (`.mat`) — a single structured `.mat` file containing all locations
+
+    The wizard infers the number of measurement locations and isotopic elements from the data shape automatically.
+  </Step>
+
+  <Step title="Configure error matrices">
+    After loading data, specify the relative standard deviations (RSDs) for each measurement location. The GUI provides an error panel where you can enter:
+
+    - **Random RSD** — measurement-to-measurement variability
+    - **Systematic RSD** — bias error shared across a calibration period
+
+    Values are entered as fractions (e.g., `0.01` for 1%). You can also configure calibration periods per location.
+  </Step>
+
+  <Step title="Set analysis parameters">
+    Configure the material balance parameters before running tests:
+
+    - **Material balance period** — the time interval for each balance calculation
+    - **Iterations** — number of Monte Carlo realizations
+    - **Offset** — exclude startup data before a given time value
+  </Step>
+
+  <Step title="Run statistical tests">
+    Select the tests you want to run from the statistics panel. Available tests include:
+
+    - Material Unaccounted For (MUF / ID)
+    - Standard Error of MUF (sigma MUF / SEID)
+    - Cumulative MUF (CUMUF)
+    - Standardized Independent Transformed MUF (SITMUF)
+    - Page's Trend Test on SITMUF
+    - GEMUF (V1 and V5B3 variants)
+
+    Click **Run** to execute. A progress bar tracks the calculation status.
+  </Step>
+
+  <Step title="View plots">
+    After calculations complete, use the built-in plot viewer to visualize results. Plots display the test statistic sequences across time steps and Monte Carlo iterations. You can toggle between individual iterations and summary statistics (e.g., mean, quantiles).
+  </Step>
+
+  <Step title="Export results">
+    Export calculated test statistics and plots from the GUI for use in reports or downstream analysis. The GUI supports exporting to common formats compatible with further processing.
+
+    For programmatic export workflows, see the [Data export guide](/guides/data-export).
+  </Step>
+</Steps>
+
+## Theme and accessibility settings
+
+MAPIT's GUI includes built-in accessibility features and supports both light and dark themes. These settings can be adjusted from within the application and are persisted across sessions using platform-standard configuration directories.
+
+## When to use the GUI vs. the API
+
+<CardGroup cols={2}>
+  <Card title="Use the GUI when..." icon="monitor">
+    You want an interactive, point-and-click environment for exploratory analysis, or you prefer not to write code.
+  </Card>
+  <Card title="Use the API when..." icon="code">
+    You need to automate analysis, integrate MAPIT into a pipeline, run large-scale Monte Carlo studies, or customize threshold optimization. See [Using the API](/guides/using-the-api).
+  </Card>
+</CardGroup>

@@ -1,0 +1,73 @@
+---
+title: "Introduction"
+description: "What MAPIT is and what it does"
+---
+
+MAPIT (Material Accountancy Performance Indicator Toolkit) is a Python library developed at Sandia National Laboratories for safeguards analysis of nuclear bulk materials. It automates the statistical tests that safeguards practitioners use to detect anomalous material flows at bulk-handling facilities such as enrichment plants and reprocessing facilities.
+
+<Note>
+  MAPIT is currently in beta (v1.5.x). The API changed significantly in v1.40.0 to support parallel processing — existing code written against earlier versions will require updates. See the [changelog](/reference/changelog) for details.
+</Note>
+
+## What MAPIT does
+
+Safeguards analysis requires calculating a series of statistical indicators from facility measurement data and propagating measurement uncertainties through each calculation. MAPIT automates this pipeline: you supply raw measurement time series and error specifications, and MAPIT handles integration, error propagation, and statistical test evaluation.
+
+### Statistical tests
+
+MAPIT calculates the following standard safeguards indicators:
+
+| Test | Full name | Description |
+|------|-----------|-------------|
+| **MUF** | Material Unaccounted For | Primary material balance statistic; also called Inventory Difference (ID) |
+| **SEMUF** | Standard Error of MUF | Propagated measurement uncertainty on the MUF sequence (also called SEID) |
+| **CUMUF** | Cumulative MUF | Running sum of all previous MUF values |
+| **SITMUF** | Standardized Independent Transformed MUF | Decorrelated, normalized MUF sequence used for anomaly detection |
+| **GEMUF** | Generalized Error of MUF | Multivariate extension of the MUF test |
+| **Page's Trend Test** | — | Sequential probability ratio test applied to SITMUF to detect sustained trends |
+
+### Material balance areas
+
+MAPIT organizes analysis around **Material Balance Areas (MBAs)**. An MBA is a bounded region of a facility for which a material balance can be constructed:
+
+```
+MUF = Input - Output - ΔInventory
+```
+
+Each MBA has one or more input locations, inventory locations, and output locations. Measurement data at each location is provided as a time series with associated timestamps, allowing MAPIT to handle non-uniform sampling rates across locations.
+
+### Dual interface
+
+MAPIT provides two ways to run analyses:
+
+- **Python API** — The `MBArea` class in `MAPIT.core.StatsProcessor` accepts NumPy arrays directly, making it straightforward to integrate with existing Python analytical workflows.
+- **Graphical interface** — Launch with `MAPIT` from the terminal for an interactive GUI with light/dark themes and accessibility features.
+
+### Supported data formats
+
+When loading data through the GUI, MAPIT accepts:
+- `.csv` files (one file per location)
+- `.mat` files (MATLAB format, single file for all locations)
+
+When using the API, data is passed directly as NumPy arrays.
+
+### Error propagation
+
+MAPIT uses a multiplicative measurement error model with separate random and systematic components for each location. Error matrices are specified as relative standard deviations, and MAPIT propagates these through Monte Carlo simulation over a configurable number of realizations.
+
+## Explore the documentation
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install MAPIT via conda or pip on Linux, Windows, or macOS
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run your first safeguards analysis with a complete working example
+  </Card>
+  <Card title="Material balance concepts" icon="book" href="/concepts/material-balance">
+    Understand MBAs, material balance periods, and how MUF is calculated
+  </Card>
+  <Card title="Statistical tests" icon="chart-line" href="/concepts/statistical-tests">
+    Deep dive into MUF, SEMUF, SITMUF, GEMUF, and Page's Trend Test
+  </Card>
+</CardGroup>

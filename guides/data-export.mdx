@@ -1,0 +1,167 @@
+---
+title: "Data export"
+description: "Export MAPIT results for further analysis"
+---
+
+MAPIT stores all test results as NumPy arrays on the `MBArea` object. You can export them using any standard Python data tool.
+
+## Export to common file formats
+
+<CodeGroup>
+
+```python numpy-csv.py
+import numpy as np
+from MAPIT.core.StatsProcessor import MBArea
+
+mba = MBArea(...)
+muf = mba.calcMUF()
+
+# Export MUF to CSV — rows are iterations, columns are timesteps
+np.savetxt('muf_results.csv', muf, delimiter=',')
+```
+
+```python numpy-binary.py
+import numpy as np
+from MAPIT.core.StatsProcessor import MBArea
+
+mba = MBArea(...)
+muf = mba.calcMUF()
+
+# Export to NumPy binary format (.npy)
+np.save('muf_results.npy', muf)
+
+# Load back later with:
+# muf = np.load('muf_results.npy')
+```
+
+```python matlab.py
+import numpy as np
+from scipy.io import savemat
+from MAPIT.core.StatsProcessor import MBArea
+
+mba = MBArea(...)
+muf    = mba.calcMUF()
+sitmuf = mba.calcSITMUF()
+page   = mba.calcPageTT()
+
+# Export multiple results to a MATLAB .mat file
+savemat('results.mat', {
+    'muf':    muf,
+    'sitmuf': mba.SITMUF,
+    'page':   mba.Page,
+})
+```
+
+</CodeGroup>
+
+## Export to pandas DataFrame
+
+<Tip>
+  Use a pandas `DataFrame` when you want labeled columns, easy filtering, or tabular exports (Excel, Parquet, HDF5). Each column can represent one material balance period.
+</Tip>
+
+```python
+import numpy as np
+import pandas as pd
+from MAPIT.core.StatsProcessor import MBArea
+
+mba = MBArea(...)
+muf = mba.calcMUF()
+
+# Create a DataFrame where rows are iterations, columns are balance periods
+# MUF is a step function; select one value per balance period
+mba_time = 30
+n_balances = muf.shape[1] // mba_time
+period_indices = [i * mba_time for i in range(1, n_balances + 1)]
+
+df = pd.DataFrame(
+    muf[:, period_indices],
+    columns=[f"period_{i+1}" for i in range(n_balances)],
+)
+
+# Export to Excel
+df.to_excel('muf_results.xlsx', index=False)
+
+# Export to CSV with headers
+df.to_csv('muf_results.csv', index=False)
+```
+
+## Visualization with matplotlib
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from MAPIT.core.StatsProcessor import MBArea
+
+mba = MBArea(...)
+muf    = mba.calcMUF()
+sitmuf = mba.calcSITMUF()
+page   = mba.calcPageTT()
+
+# Plot mean MUF sequence over time
+mean_muf = muf.mean(axis=0)
+plt.figure(figsize=(10, 4))
+plt.plot(mean_muf, label='Mean MUF')
+plt.xlabel('Time step')
+plt.ylabel('MUF')
+plt.title('Mean MUF sequence')
+plt.legend()
+plt.tight_layout()
+plt.savefig('muf_mean.png', dpi=150)
+plt.show()
+
+# Plot SITMUF with 5th–95th percentile band
+fig, axes = plt.subplots(2, 1, figsize=(10, 8))
+
+for ax, (data, label) in zip(axes, [(sitmuf, 'SITMUF'), (page, "Page's test")]):
+    median = np.median(data, axis=0)
+    q05    = np.quantile(data, 0.05, axis=0)
+    q95    = np.quantile(data, 0.95, axis=0)
+
+    ax.plot(median, label='Median', color='steelblue')
+    ax.fill_between(range(len(median)), q05, q95, alpha=0.3,
+                    color='steelblue', label='5th–95th percentile')
+    ax.set_ylabel(label)
+    ax.legend()
+
+axes[-1].set_xlabel('Time step')
+plt.tight_layout()
+plt.savefig('sitmuf_page.png', dpi=150)
+plt.show()
+```
+
+## Saving all results at once
+
+For archiving a complete analysis, save all computed attributes together:
+
+```python
+import numpy as np
+from MAPIT.core.StatsProcessor import MBArea
+
+mba = MBArea(...)
+mba.calcMUF()
+mba.calcCUMUF()
+mba.calcSEMUF()
+mba.calcSITMUF()
+mba.calcPageTT()
+
+# Save everything to a single compressed .npz file
+np.savez_compressed(
+    'mapit_results.npz',
+    MUF=mba.MUF,
+    CUMUF=mba.CUMUF,
+    SEMUF=mba.SEMUF,
+    SEMUF_contribR=mba.SEMUF_contribR,
+    SEMUF_contribS=mba.SEMUF_contribS,
+    SITMUF=mba.SITMUF,
+    Page=mba.Page,
+)
+
+# Load later with:
+# results = np.load('mapit_results.npz')
+# muf = results['MUF']
+```
+
+## GUI export
+
+The MAPIT GUI includes built-in visualization and export capabilities. If you prefer a point-and-click workflow for reviewing and exporting results, see [Using the GUI](/guides/using-the-gui).

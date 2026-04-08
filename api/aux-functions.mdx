@@ -1,0 +1,266 @@
+---
+title: "AuxFunctions"
+description: "Auxiliary utility functions in MAPIT.core.AuxFunctions"
+---
+
+`MAPIT.core.AuxFunctions` provides internal utility functions used across the MAPIT statistical pipeline. These functions handle trapezoidal integration of flow data, covariance matrix construction for SITMUF and GEMUF, and helper calculations for material balance periods.
+
+```python
+from MAPIT.core import AuxFunctions
+```
+
+<Note>
+  These functions are primarily used internally by `MBArea` and `StatsTests`. You do not need to call them directly when using the `MBArea` API. They are documented here for advanced users who are constructing custom analysis pipelines.
+</Note>
+
+---
+
+## `trapSum`
+
+Performs trapezoidal integration over a specified time window of flow data. This function is required because facility flows may be represented as discontinuous pulses — bursts of material separated by zero-valued periods. Naively calling `np.trapezoid` over the full window would underestimate the integral in such cases.
+
+`trapSum` identifies the non-zero pulse segments within the window and integrates each segment separately using `np.trapezoid`. A correction term is applied when a pulse ends abruptly (its last recorded value is non-zero) to avoid underestimating the area.
+
+$$
+\int y(x)\, dx \approx \sum_{\text{pulses}} \int_{\text{pulse}} y(x)\, dx
+$$
+
+```python
+total = AuxFunctions.trapSum(relevantIndex, time, data)
+```
+
+### Parameters
+
+<ParamField path="relevantIndex" type="ndarray" required>
+  Boolean array of shape `[samples,]` that selects the time window to integrate. A value of `True` (or 1) at position `k` means sample `k` is within the current material balance period. Typically constructed with `np.logical_and` over the timestamp array.
+</ParamField>
+
+<ParamField path="time" type="ndarray" required>
+  Timestamp array of shape `[samples,]`. Must cover at least the range selected by `relevantIndex`.
+</ParamField>
+
+<ParamField path="data" type="ndarray" required>
+  Data array of shape `[iterations, samples]`. Each row is one Monte Carlo realization; `trapSum` integrates all rows simultaneously.
+</ParamField>
+
+<ParamField path="IT" type="int" default="None">
+  If provided, only iteration `IT` is used for the preliminary pulse-detection pass (to identify non-zero regions). When `None`, iteration 0 is used. This does not change the fact that all iterations are integrated.
+</ParamField>
+
+<ParamField path="baseline_zero" type="float" default="1e-10">
+  Values with absolute magnitude below this threshold are treated as zero for the purpose of pulse detection. Set this to a value appropriate for your data's dynamic range. The default is suitable for material masses in kilograms.
+</ParamField>
+
+### Returns
+
+<ResponseField name="total" type="ndarray">
+  Shape `[iterations,]`. The integrated total for each iteration over the time window defined by `relevantIndex`. Units depend on the units of `data` and `time` (e.g., kg/hr × hr = kg).
+</ResponseField>
+
+### Notes
+
+- If `relevantIndex` selects no samples (`np.sum(relevantIndex) == 0`), the function returns an array of zeros immediately.
+- If all selected values are below `baseline_zero`, the function also returns zeros.
+- Simulink-generated data sometimes includes a spurious final pulse value several timesteps after the preceding data. `trapSum` detects this case and discards the anomalous point before integrating.
+
+### Example
+
+```python
+import numpy as np
+from MAPIT.core import AuxFunctions
+
+# 500 iterations, 1000 time samples
+data  = np.random.rand(500, 1000) * 2.0  # kg/hr
+time  = np.arange(1000, dtype=float)     # hours
+
+# integrate over the window t=100 to t=200
+window = np.logical_and(time >= 100, time <= 200)
+
+result = AuxFunctions.trapSum(window, time, data)
+print(result.shape)   # (500,)
+print(result.mean())  # approximately 100 * 1.0 = 100 kg
+```
+
+---
+
+## `calcCovMat`
+
+Calculates the material balance covariance matrix used by `SITMUF` and `GEMUF`. The covariance between balance periods $i$ and $j$ arises from shared systematic errors: if the same measurement system is used at the end of period $i$ and the beginning of period $j$, the inventory measurements are correlated.
+
+The resulting matrix is symmetric and has shape `[iterations, N+1, N+1]` where `N` is the number of complete balance periods. Each `covmatrix[k]` is the covariance matrix for iteration `k`.
+
+```python
+covmatrix = AuxFunctions.calcCovMat(
+    inputAppliedError, inventoryAppliedError, outputAppliedError,
+    processedInputTimes, processedInventoryTimes, processedOutputTimes,
+    ErrorMatrix, MBP, inputTypes, outputTypes,
+)
+```
+
+### Parameters
+
+<ParamField path="inputAppliedError" type="list[ndarray]" required>
+  Error-applied input data. Same convention as in `StatsTests.MUF`: list of ndarrays with shape `[iterations, samples]` per location.
+</ParamField>
+
+<ParamField path="inventoryAppliedError" type="list[ndarray]" required>
+  Error-applied inventory data. Shape `[iterations, samples]` per location.
+</ParamField>
+
+<ParamField path="outputAppliedError" type="list[ndarray]" required>
+  Error-applied output data. Shape `[iterations, samples]` per location.
+</ParamField>
+
+<ParamField path="processedInputTimes" type="list[ndarray]" required>
+  Timestamp arrays for input locations.
+</ParamField>
+
+<ParamField path="processedInventoryTimes" type="list[ndarray]" required>
+  Timestamp arrays for inventory locations.
+</ParamField>
+
+<ParamField path="processedOutputTimes" type="list[ndarray]" required>
+  Timestamp arrays for output locations.
+</ParamField>
+
+<ParamField path="ErrorMatrix" type="ndarray" required>
+  Shape `[M, 2]` where `M` is the total number of locations across all streams (inputs + inventories + outputs, stacked in that order). Column 0 is the random relative standard deviation and column 1 is the systematic RSD.
+</ParamField>
+
+<ParamField path="MBP" type="float" required>
+  Material balance period duration.
+</ParamField>
+
+<ParamField path="inputTypes" type="list[str]" required>
+  Type of each input location: `'continuous'` or `'discrete'`.
+</ParamField>
+
+<ParamField path="outputTypes" type="list[str]" required>
+  Type of each output location: `'continuous'` or `'discrete'`.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="doPbar" type="bool" default="true">
+  Show a progress bar during the calculation.
+</ParamField>
+
+<ParamField path="ispar" type="bool" default="false">
+  Suppress progress bar when running in a parallel worker.
+</ParamField>
+
+### Returns
+
+<ResponseField name="covmatrix" type="ndarray">
+  Shape `[iterations, N+1, N+1]` where `N = ceil(max_time / MBP)` is the number of balance periods. The matrix is symmetric. Diagonal elements are the variance of each balance period; off-diagonal elements are covariances arising from shared systematic errors.
+</ResponseField>
+
+### Covariance structure
+
+The diagonal terms combine input variance, output variance, and inventory variance for each balance period. The off-diagonal terms arise only from systematic errors: random errors are independent across periods and contribute only to the diagonal. Systematic errors shared between adjacent inventory measurements (beginning of one period = end of the previous period) create non-zero off-diagonal entries.
+
+<Tip>
+  The covariance matrix is computed once and cached on the `MBArea` object as `mba.covmatrix`. If you call both `calcSITMUF()` and `calcGEMUF_V1()`, the matrix is not recomputed for the second call.
+</Tip>
+
+---
+
+## `getMBPs`
+
+Determines the total number of complete material balance periods that fit within the provided data, given the balance period duration.
+
+```python
+n_periods = AuxFunctions.getMBPs(
+    processedInputTimes,
+    processedInventoryTimes,
+    processedOutputTimes,
+    MBP,
+)
+```
+
+### Parameters
+
+<ParamField path="processedInputTimes" type="list[ndarray]" required>
+  Timestamp arrays for input locations.
+</ParamField>
+
+<ParamField path="processedInventoryTimes" type="list[ndarray]" required>
+  Timestamp arrays for inventory locations.
+</ParamField>
+
+<ParamField path="processedOutputTimes" type="list[ndarray]" required>
+  Timestamp arrays for output locations.
+</ParamField>
+
+<ParamField path="MBP" type="float" required>
+  Material balance period duration.
+</ParamField>
+
+### Returns
+
+<ResponseField name="MBPs" type="float">
+  The number of material balance periods, computed as `ceil(max_time / MBP)` where `max_time` is the maximum timestamp across all locations.
+</ResponseField>
+
+---
+
+## `SEIDcontrib`
+
+Extracts a scalar contribution from the SEMUF contribution arrays for a specified location and time period. Useful for post-processing and reporting.
+
+```python
+value = AuxFunctions.SEIDcontrib(inArray, loc, time, typ='error', avg=True)
+```
+
+### Parameters
+
+<ParamField path="inArray" type="ndarray" required>
+  Shape `[iterations, locations, balance_periods]`. Typically `mba.SEMUF_contribR` or `mba.SEMUF_contribS`.
+</ParamField>
+
+<ParamField path="loc" type="int" required>
+  Location index.
+</ParamField>
+
+<ParamField path="time" type="int" required>
+  Balance period index.
+</ParamField>
+
+<ParamField path="typ" type="str" default="error">
+  If `'error'`, the function returns the square root of the extracted value (converting variance to standard deviation). Any other value returns the raw value.
+</ParamField>
+
+<ParamField path="avg" type="bool" default="true">
+  If `True`, average over all iterations. If `False`, return the value for a single iteration specified by `Iter`.
+</ParamField>
+
+<ParamField path="Iter" type="int" default="None">
+  Iteration index to use when `avg=False`.
+</ParamField>
+
+### Returns
+
+<ResponseField name="out" type="float">
+  Scalar contribution value. When `typ='error'` and `avg=True`, this is the mean standard deviation contribution across all iterations for the specified location and period.
+</ResponseField>
+
+---
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="MBArea" icon="cube" href="/api/mbarea">
+    Uses calcCovMat and getMBPs internally when running SITMUF, GEMUF, and Page's trend test.
+  </Card>
+  <Card title="StatsTests" icon="flask" href="/api/stats-tests">
+    SITMUF and GEMUF functions that consume the covariance matrix produced by calcCovMat.
+  </Card>
+  <Card title="Preprocessing" icon="filter" href="/api/preprocessing">
+    Produces the error-applied data arrays required by calcCovMat.
+  </Card>
+  <Card title="Concepts: statistical tests" icon="book" href="/concepts/statistical-tests">
+    Background on covariance structure and its role in SITMUF.
+  </Card>
+</CardGroup>

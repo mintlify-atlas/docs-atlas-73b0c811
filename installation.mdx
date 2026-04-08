@@ -1,0 +1,111 @@
+---
+title: "Installation"
+description: "Install MAPIT on Linux, Windows, or macOS"
+---
+
+MAPIT supports Python 3.9.x, 3.10.x, and 3.11.x on Linux (linux-64), Windows (win-64), and macOS (macos-64).
+
+## Install MAPIT
+
+<Steps>
+  <Step title="Choose an install method">
+    The recommended method is conda from the conda-forge channel. Pip installation from source is also supported.
+
+    <CodeGroup>
+
+    ```bash conda (recommended)
+    conda install mapit -c conda-forge
+    ```
+
+    ```bash pip from GitHub
+    pip install git+https://github.com/sandialabs/MAPIT.git
+    ```
+
+    ```bash pip from local download
+    # After cloning or downloading the repository:
+    pip install .
+    ```
+
+    </CodeGroup>
+
+    <Note>
+      MAPIT is not hosted on PyPI. The pip install methods above install directly from source.
+    </Note>
+  </Step>
+
+  <Step title="Verify the installation">
+    Confirm MAPIT is installed by importing the core module in Python:
+
+    ```python
+    from MAPIT.core.StatsProcessor import MBArea
+    print("MAPIT installed successfully")
+    ```
+  </Step>
+
+  <Step title="Launch the GUI (optional)">
+    If you plan to use the graphical interface, run the following command from your terminal:
+
+    ```bash
+    MAPIT
+    ```
+
+    This launches the MAPIT GUI. The `MAPIT` command is registered as a console script entry point during installation.
+  </Step>
+</Steps>
+
+## Dependencies
+
+MAPIT installs the following packages automatically:
+
+| Package | Notes |
+|---------|-------|
+| `numpy>=2.0.0` | Array operations and linear algebra |
+| `scipy` | Statistical functions |
+| `matplotlib` | Plotting and visualization |
+| `Pillow` | Image handling |
+| `pyside6` | Qt-based GUI framework |
+| `tqdm` | Progress bars |
+| `alive-progress` | Animated progress bars for API calculations |
+| `yaspin` | Spinner for parallel job configuration |
+| `platformdirs` | Cross-platform directory resolution |
+
+## Platform notes
+
+<Tabs>
+  <Tab title="Linux">
+    Install conda via [Miniforge](https://github.com/conda-forge/miniforge) or [Miniconda](https://docs.conda.io/en/latest/miniconda.html), then run:
+
+    ```bash
+    conda install mapit -c conda-forge
+    ```
+
+    The `MAPIT` GUI command will be available in your conda environment's bin directory.
+  </Tab>
+  <Tab title="Windows">
+    A Windows-based installer script is included in the `windows_scripts` folder of the repository for users who are new to Python and conda. Alternatively, install [Miniforge](https://github.com/conda-forge/miniforge) and run:
+
+    ```bash
+    conda install mapit -c conda-forge
+    ```
+  </Tab>
+  <Tab title="macOS">
+    Install conda via [Miniforge](https://github.com/conda-forge/miniforge), then run:
+
+    ```bash
+    conda install mapit -c conda-forge
+    ```
+
+    A Unix-based installer script is also available in the `unix_scripts` folder of the repository.
+  </Tab>
+</Tabs>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run your first safeguards analysis with a complete working example
+  </Card>
+  <Card title="Using the GUI" icon="display" href="/guides/using-the-gui">
+    Learn how to load data and run analyses with the graphical interface
+  </Card>
+</CardGroup>

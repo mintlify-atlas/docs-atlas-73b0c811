@@ -1,0 +1,411 @@
+---
+title: "StatsTests"
+description: "Low-level statistical test functions in MAPIT.core.StatsTests"
+---
+
+`MAPIT.core.StatsTests` contains the individual statistical test implementations called internally by `MBArea`. Most users should use the `MBArea` class methods rather than these functions directly. Use this module when you need fine-grained control over inputs or want to call a single test without constructing a full `MBArea` object.
+
+```python
+from MAPIT.core import StatsTests
+```
+
+<Note>
+  All functions in this module expect data that has already been preprocessed by `Preprocessing.FormatInput` and error-propagated by `Preprocessing.SimErrors`. Raw facility data should not be passed directly to these functions.
+</Note>
+
+---
+
+## `MUF`
+
+Calculates the Material Unaccounted For (MUF) sequence, also known as inventory difference (ID).
+
+$$
+\text{MUF}_t = I_t - O_t - (C_t - C_{t-1})
+$$
+
+where $I_t$ is integrated input at balance period $t$, $O_t$ is integrated output, and $C_t$ is inventory (using $C$ rather than $I$ to avoid notation conflicts with input).
+
+Continuous flows are integrated with the trapezoidal rule via `AuxFunctions.trapSum`. Discrete flows are summed directly.
+
+```python
+MUF = StatsTests.MUF(
+    inputAppliedError, processedInputTimes,
+    inventoryAppliedError, processedInventoryTimes,
+    outputAppliedError, processedOutputTimes,
+    MBP, inputTypes, outputTypes,
+)
+```
+
+### Parameters
+
+<ParamField path="inputAppliedError" type="list[ndarray]" required>
+  List of ndarrays, one per input location. Each array has shape `[iterations, samples]` and contains observed (error-applied) values in rate units (e.g., kg/hr). The length of this list must equal `len(processedInputTimes)`.
+</ParamField>
+
+<ParamField path="processedInputTimes" type="list[ndarray]" required>
+  List of ndarrays, one per input location. Each array has shape `[samples,]` and contains timestamps corresponding to each sample in `inputAppliedError`.
+</ParamField>
+
+<ParamField path="inventoryAppliedError" type="list[ndarray]" required>
+  List of ndarrays, one per inventory location. Shape `[iterations, samples]`. Values are in mass units (e.g., kg) and are not integrated.
+</ParamField>
+
+<ParamField path="processedInventoryTimes" type="list[ndarray]" required>
+  Timestamps for inventory locations. Same structure as `processedInputTimes`.
+</ParamField>
+
+<ParamField path="outputAppliedError" type="list[ndarray]" required>
+  List of ndarrays, one per output location. Shape `[iterations, samples]`. Values in rate units; will be integrated.
+</ParamField>
+
+<ParamField path="processedOutputTimes" type="list[ndarray]" required>
+  Timestamps for output locations. Same structure as `processedInputTimes`.
+</ParamField>
+
+<ParamField path="MBP" type="float" required>
+  Material balance period duration in the same time units as the timestamp arrays.
+</ParamField>
+
+<ParamField path="inputTypes" type="list[str]" required>
+  Type of each input location: `'continuous'` or `'discrete'`.
+</ParamField>
+
+<ParamField path="outputTypes" type="list[str]" required>
+  Type of each output location: `'continuous'` or `'discrete'`.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference used by the MAPIT graphical interface. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="doPbar" type="bool" default="true">
+  Show a progress bar during the calculation.
+</ParamField>
+
+<ParamField path="ispar" type="bool" default="false">
+  Set to `True` when this function is called from within a parallel worker. Suppresses the progress bar to avoid garbled output.
+</ParamField>
+
+### Returns
+
+<ResponseField name="MUF" type="ndarray">
+  Shape `[iterations, timesteps]`. The MUF value for each iteration at each timestep. The number of timesteps equals `ceil(max_time / MBP) * MBP`.
+</ResponseField>
+
+---
+
+## `CUMUF`
+
+Calculates the cumulative sum of MUF across balance periods.
+
+$$
+\text{CUMUF}_t = \sum_{t'=0}^{t} \text{MUF}_{t'}
+$$
+
+```python
+CUMUF = StatsTests.CUMUF(MUF)
+```
+
+### Parameters
+
+<ParamField path="MUF" type="ndarray" required>
+  MUF array with shape `[iterations, timesteps]`, as returned by `StatsTests.MUF`.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="doPbar" type="bool" default="true">
+  Show a progress bar.
+</ParamField>
+
+<ParamField path="ispar" type="bool" default="false">
+  Suppress progress bar output when running in a parallel worker.
+</ParamField>
+
+### Returns
+
+<ResponseField name="CUMUF" type="ndarray">
+  Shape identical to the input `MUF` array.
+</ResponseField>
+
+---
+
+## `SEMUF`
+
+Calculates the Standard Error of MUF ($\sigma_\text{MUF}$, also SEID — Standard Error of Inventory Difference). Rather than estimating the error empirically, this function derives it analytically from the error specification in `ErrorMatrix`, which is practical for real-world safeguards analysis.
+
+The function assumes that measurement errors across input, inventory, and output are independent. It is suitable for traditional bulk facilities (enrichment, reprocessing) but should not be used for facility types with complex statistical dependencies between streams (e.g., molten salt reactors).
+
+```python
+SEMUF, contribR, contribS, obs = StatsTests.SEMUF(
+    inputAppliedError, processedInputTimes,
+    inventoryAppliedError, processedInventoryTimes,
+    outputAppliedError, processedOutputTimes,
+    MBP, inputTypes, outputTypes, ErrorMatrix,
+)
+```
+
+### Parameters
+
+Parameters `inputAppliedError` through `outputTypes` follow the same conventions as [`MUF`](#muf) above.
+
+<ParamField path="ErrorMatrix" type="ndarray" required>
+  Shape `[M, 2]` where `M` is the **total** number of locations across all streams, stacked in order: inputs first, then inventories, then outputs. Column 0 is the random relative standard deviation and column 1 is the systematic RSD. For example, with 2 inputs, 1 inventory, and 2 outputs, `ErrorMatrix[2, 1]` is the systematic RSD of the inventory location.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="doPbar" type="bool" default="true">
+  Show a progress bar.
+</ParamField>
+
+<ParamField path="ispar" type="bool" default="false">
+  Suppress progress bar when running in a parallel worker.
+</ParamField>
+
+### Returns
+
+<ResponseField name="SEMUF" type="ndarray">
+  Shape `[iterations, timesteps]`. The per-timestep standard error of MUF.
+</ResponseField>
+
+<ResponseField name="SEMUFContribR" type="ndarray">
+  Shape `[iterations, locations, balance_periods]`. The random error variance contribution from each location in each period. Locations are ordered: inputs, inventories, outputs.
+</ResponseField>
+
+<ResponseField name="SEMUFContribS" type="ndarray">
+  Shape `[iterations, locations, balance_periods]`. The systematic error variance contribution from each location.
+</ResponseField>
+
+<ResponseField name="ObservedValues" type="ndarray">
+  Shape `[iterations, locations, balance_periods]`. The observed (error-applied) quantity used for each location in each balance period. Useful for per-location contribution analysis.
+</ResponseField>
+
+---
+
+## `SITMUF`
+
+Calculates the Standardized Independent Transformed MUF (SITMUF). The covariance matrix of the MUF sequence is Cholesky-decomposed to produce a whitening transform. Applying this transform to MUF yields a sequence of independent, unit-variance values under the null hypothesis of no diversion.
+
+$$
+\text{SITMUF} = L^{-1} \mathbf{m}
+$$
+
+where $L$ is the lower Cholesky factor of the MUF covariance matrix and $\mathbf{m}$ is the vector of MUF values for each balance period.
+
+```python
+SITMUF = StatsTests.SITMUF(MUF, covmatrix, MBP)
+```
+
+### Parameters
+
+<ParamField path="MUF" type="ndarray" required>
+  Shape `[iterations, timesteps]`. The MUF sequence.
+</ParamField>
+
+<ParamField path="covmatrix" type="ndarray" required>
+  Shape `[iterations, N, N]` where `N` is the number of balance periods. A symmetric positive-definite covariance matrix computed by `AuxFunctions.calcCovMat`. Each `covmatrix[k]` is the covariance matrix for iteration `k`.
+</ParamField>
+
+<ParamField path="MBP" type="float" required>
+  Material balance period duration.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference used only to display a dialog on Cholesky decomposition failure. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="doPbar" type="bool" default="true">
+  Show a progress bar.
+</ParamField>
+
+<ParamField path="ispar" type="bool" default="false">
+  Suppress progress bar when running in a parallel worker.
+</ParamField>
+
+### Returns
+
+<ResponseField name="SITMUF" type="ndarray">
+  Shape `[iterations, timesteps]`. Returns `None` if the Cholesky decomposition fails.
+</ResponseField>
+
+<Warning>
+  The Cholesky decomposition fails when the covariance matrix is not positive definite. This usually indicates a degenerate or misconfigured material balance. Check that your error matrices contain non-zero entries and that the balance period is sensible relative to your data's sampling rate.
+</Warning>
+
+---
+
+## `GEMUF_V1`
+
+Calculates the V1 variant of the Generalized EDF MUF (GEMUF) test statistic. At each balance period $t$, only the MUF values up to and including period $t$ are used to estimate the loss vector.
+
+$$
+Z_t = \mathbf{m}_t^\top \Sigma_t^{-1} \mathbf{m}_t
+$$
+
+where $\mathbf{m}_t$ is the vector of MUF values up to period $t$ and $\Sigma_t$ is the corresponding sub-block of the covariance matrix.
+
+```python
+GEMUFV1 = StatsTests.GEMUF_V1(MUF, covmatrix, MBP)
+```
+
+### Parameters
+
+<ParamField path="MUF" type="ndarray" required>
+  Shape `[iterations, timesteps]`.
+</ParamField>
+
+<ParamField path="covmatrix" type="ndarray" required>
+  Shape `[iterations, N, N]`. Symmetric covariance matrix from `AuxFunctions.calcCovMat`.
+</ParamField>
+
+<ParamField path="MBP" type="float" required>
+  Material balance period duration.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="doPbar" type="bool" default="true">
+  Show a progress bar.
+</ParamField>
+
+<ParamField path="ispar" type="bool" default="false">
+  Suppress progress bar in parallel workers.
+</ParamField>
+
+### Returns
+
+<ResponseField name="GEMUF_V1" type="ndarray">
+  Shape `[iterations, timesteps]`. Valid from balance period 1 onward.
+</ResponseField>
+
+---
+
+## `GEMUF_V5B3`
+
+Calculates the V5B3 variant of GEMUF. A 5-point weighted window of MUF values centred on the current period is used to smooth the loss vector estimate:
+
+$$
+\text{MS}_t = \frac{1}{7}\bigl(\text{MUF}_{t-2} + \text{MUF}_{t-1} + 3\,\text{MUF}_t + \text{MUF}_{t+1} + \text{MUF}_{t+2}\bigr)
+$$
+
+The test statistic is then:
+
+$$
+Z_t = \mathbf{s}_t^\top \Sigma_t^{-1} \mathbf{m}_t
+$$
+
+where $\mathbf{s}_t$ is the vector of smoothed values $\text{MS}_{1..t}$.
+
+```python
+GEMUFV5B3 = StatsTests.GEMUF_V5B3(MUF, covmatrix, MBP)
+```
+
+### Parameters
+
+<ParamField path="MUF" type="ndarray" required>
+  Shape `[iterations, timesteps]`.
+</ParamField>
+
+<ParamField path="covmatrix" type="ndarray" required>
+  Shape `[iterations, N, N]`. Symmetric covariance matrix.
+</ParamField>
+
+<ParamField path="MBP" type="float" required>
+  Material balance period duration.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="doPbar" type="bool" default="true">
+  Show a progress bar.
+</ParamField>
+
+<ParamField path="ispar" type="bool" default="false">
+  Suppress progress bar in parallel workers.
+</ParamField>
+
+### Returns
+
+<ResponseField name="GEMUF_V5B3" type="ndarray">
+  Shape `[iterations, timesteps]`. The first two and last two balance periods contain `nan` because the 5-point window cannot be filled at the boundaries.
+</ResponseField>
+
+<Warning>
+  Do not treat boundary values (first and last two balance periods) as meaningful test statistics. They are `nan` per the original V5B3 specification and should be excluded from any threshold analysis.
+</Warning>
+
+---
+
+## `PageTrendTest`
+
+Calculates Page's trend test, commonly applied to the SITMUF sequence. The test accumulates evidence of a sustained upward shift:
+
+$$
+\text{Page}_t = \max\bigl(0,\ \text{Page}_{t-1} + \text{inQty}_t - K\bigr)
+$$
+
+The test statistic resets to zero whenever the cumulative evidence drops below zero, making it sensitive to gradual trends rather than single-period anomalies.
+
+```python
+page = StatsTests.PageTrendTest(SITMUF, MBP, MBPs)
+```
+
+### Parameters
+
+<ParamField path="inQty" type="ndarray" required>
+  Shape `[iterations, timesteps]`. Typically the SITMUF sequence, but any standardized sequence can be used.
+</ParamField>
+
+<ParamField path="MBP" type="float" required>
+  Material balance period duration.
+</ParamField>
+
+<ParamField path="MBPs" type="float" required>
+  Total number of balance periods present in `inQty`. Use `AuxFunctions.getMBPs()` to compute this value.
+</ParamField>
+
+<ParamField path="K" type="float" default="0.5">
+  Allowance parameter. Larger values make the test less sensitive to small drifts. The default of 0.5 is standard for SITMUF sequences that are approximately unit normal under the null hypothesis.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  GUI reference. Leave as `None` in API mode.
+</ParamField>
+
+<ParamField path="doPbar" type="bool" default="true">
+  Show a progress bar.
+</ParamField>
+
+### Returns
+
+<ResponseField name="PageCalcs" type="ndarray">
+  Shape `[iterations, timesteps]`. Page's test statistic at each timestep.
+</ResponseField>
+
+---
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="MBArea" icon="cube" href="/api/mbarea">
+    High-level class that calls these functions automatically.
+  </Card>
+  <Card title="AuxFunctions" icon="wrench" href="/api/aux-functions">
+    Covariance matrix and trapezoidal integration utilities required by SITMUF and GEMUF.
+  </Card>
+  <Card title="Preprocessing" icon="filter" href="/api/preprocessing">
+    Data formatting and error simulation needed before calling these functions.
+  </Card>
+  <Card title="Concepts: statistical tests" icon="book" href="/concepts/statistical-tests">
+    Mathematical background for MUF, SITMUF, GEMUF, and Page's trend test.
+  </Card>
+</CardGroup>

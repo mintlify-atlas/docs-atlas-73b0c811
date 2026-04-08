@@ -1,0 +1,371 @@
+---
+title: "MBArea"
+description: "The primary API class for material balance area analysis"
+---
+
+`MBArea` is the central class in MAPIT. It wraps raw facility data, applies measurement errors, and exposes methods for every statistical test supported by the library. Most users will interact with MAPIT exclusively through this class.
+
+```python
+from MAPIT.core.StatsProcessor import MBArea
+```
+
+## Constructor
+
+<ParamField path="rawInput" type="list[ndarray]" required>
+  Raw input data for the material balance area. Each list entry corresponds to one input location and must be a 2D ndarray of shape `[M, N]`, where `M` is the number of samples and `N` is the number of isotopes. If only one isotope is modelled, the shape should be `[M, 1]`. Values are expected in **rate units** (e.g., kg/hr) and will be integrated internally.
+</ParamField>
+
+<ParamField path="rawInventory" type="list[ndarray]" required>
+  Raw inventory data. Same shape convention as `rawInput` (`[M, N]`). Values are expected in **mass units** (e.g., kg) and will **not** be integrated.
+</ParamField>
+
+<ParamField path="rawOutput" type="list[ndarray]" required>
+  Raw output data. Same shape convention as `rawInput`. Values are expected in **rate units** and will be integrated.
+</ParamField>
+
+<ParamField path="rawInputTimes" type="list[ndarray]" required>
+  Timestamps for input locations. Each entry is a 1D ndarray of shape `[m,]` whose length matches the corresponding entry in `rawInput`. Values represent the time at which each sample was recorded.
+</ParamField>
+
+<ParamField path="rawInventoryTimes" type="list[ndarray]" required>
+  Timestamps for inventory locations. Same structure as `rawInputTimes`.
+</ParamField>
+
+<ParamField path="rawOutputTimes" type="list[ndarray]" required>
+  Timestamps for output locations. Same structure as `rawInputTimes`.
+</ParamField>
+
+<ParamField path="inputErrorMatrix" type="ndarray" required>
+  A 2D ndarray of shape `[M, 2]` describing the relative standard deviation applied to each input location. `M` is the number of input locations. Column 0 is the random relative standard deviation and column 1 is the systematic relative standard deviation. For example, `inputErrorMatrix[0, 1]` is the systematic RSD of the first input location.
+</ParamField>
+
+<ParamField path="inventoryErrorMatrix" type="ndarray" required>
+  Same structure as `inputErrorMatrix`, applied to inventory locations.
+</ParamField>
+
+<ParamField path="outputErrorMatrix" type="ndarray" required>
+  Same structure as `inputErrorMatrix`, applied to output locations.
+</ParamField>
+
+<ParamField path="mbaTime" type="int" required>
+  Duration of one material balance period (MBP) in the same time units as the timestamp arrays.
+</ParamField>
+
+<ParamField path="inputTypes" type="list[str]" required>
+  Measurement type for each input location. Each entry must be either `'continuous'` or `'discrete'`. Continuous flows are integrated using the trapezoidal rule; discrete measurements are summed directly.
+</ParamField>
+
+<ParamField path="outputTypes" type="list[str]" required>
+  Measurement type for each output location. Same values as `inputTypes`.
+</ParamField>
+
+<ParamField path="inputCalibrationPeriod" type="list[float]">
+  Calibration period for each input location. Controls how frequently the systematic error component is re-drawn. When `None`, a single systematic error is assumed for the entire time series.
+</ParamField>
+
+<ParamField path="inventoryCalibrationPeriod" type="list[float]">
+  Calibration period for each inventory location. Same semantics as `inputCalibrationPeriod`.
+</ParamField>
+
+<ParamField path="outputCalibrationPeriod" type="list[float]">
+  Calibration period for each output location. Same semantics as `inputCalibrationPeriod`.
+</ParamField>
+
+<ParamField path="iterations" type="int" default="1">
+  Number of Monte Carlo realizations. Each realization draws independent random and systematic error variates.
+</ParamField>
+
+<ParamField path="dopar" type="bool" default="false">
+  Enable parallel processing via `concurrent.futures.ThreadPoolExecutor`. When `True`, set `ncpu` and `nbatch` appropriately for your system.
+</ParamField>
+
+<ParamField path="ncpu" type="int" default="1">
+  Number of CPU threads to use when `dopar=True`.
+</ParamField>
+
+<ParamField path="nbatch" type="int" default="1">
+  Number of Monte Carlo iterations per batch when running in parallel.
+</ParamField>
+
+<ParamField path="GUIObject" type="object" default="None">
+  Internal reference used by the MAPIT graphical interface. Leave as `None` when using the API directly.
+</ParamField>
+
+<ParamField path="dataOffset" type="int" default="0">
+  Exclude all data recorded before this time value. Useful for skipping facility startup periods. For example, `dataOffset=273` removes every sample with a timestamp earlier than 273.
+</ParamField>
+
+<ParamField path="rebaseToZero" type="bool" default="true">
+  When used with `dataOffset`, shifts all remaining timestamps so that the first retained timestamp becomes 0. For example, if `dataOffset=273` and the next sample is at `t=274`, it is rebased to `t=1`.
+</ParamField>
+
+<ParamField path="doPbar" type="bool" default="true">
+  Show progress bars during calculations.
+</ParamField>
+
+---
+
+## Methods
+
+### `calcErrors()`
+
+Applies the error matrices to the preprocessed raw data using the multiplicative measurement error model implemented in `Preprocessing.SimErrors`. Results are stored as `inputAppliedError`, `inventoryAppliedError`, and `outputAppliedError` on the object and reused by all downstream calculations.
+
+This method is called automatically the first time any statistical test is run, so you do not need to call it explicitly unless you want to control when error propagation occurs.
+
+**Returns:** `None`
+
+---
+
+### `calcMUF()`
+
+Calculates the Material Unaccounted For (MUF) sequence, also known as inventory difference (ID):
+
+$$
+\text{MUF}_t = I_t - O_t - (C_t - C_{t-1})
+$$
+
+where $I_t$ is integrated input, $O_t$ is integrated output, and $C_t$ is inventory at time $t$.
+
+The result has one value per material balance period. The number of periods is determined by the maximum timestamp across all locations divided by `mbaTime`.
+
+<Note>
+  MAPIT does not assume that a time series has zero value for times before its first recorded sample. If an input stream starts at t=800, MUF cannot be calculated before t=800. Prepend zero-valued samples if earlier data should be treated as zero.
+</Note>
+
+**Returns:** `ndarray` of shape `[iterations, timesteps]`. Also stored as `mba.MUF`.
+
+---
+
+### `calcCUMUF()`
+
+Calculates the cumulative sum of MUF across all balance periods:
+
+$$
+\text{CUMUF}_t = \sum_{t'=0}^{t} \text{MUF}_{t'}
+$$
+
+Automatically calls `calcMUF()` if `MUF` is not yet available.
+
+**Returns:** `ndarray` with the same shape as `MUF`. Also stored as `mba.CUMUF`.
+
+---
+
+### `calcSEMUF()`
+
+Calculates the standard error of MUF ($\sigma_\text{MUF}$, also called SEID — Standard Error of Inventory Difference). The calculation assumes the traditional independent measurement error model and is appropriate for bulk facilities such as enrichment plants or reprocessing facilities where input, inventory, and output measurements are independent.
+
+Automatically calls `calcMUF()` if needed.
+
+**Returns:** A 4-tuple of ndarrays:
+
+<ResponseField name="SEMUF" type="ndarray">
+  Shape `[iterations, timesteps]`. The per-timestep standard error of MUF. Also stored as `mba.SEMUF`.
+</ResponseField>
+
+<ResponseField name="SEMUFContribR" type="ndarray">
+  Shape `[iterations, locations, balance_periods]`. Random error contribution from each location. Locations are stacked in order: inputs, inventories, outputs. Also stored as `mba.SEMUF_contribR`.
+</ResponseField>
+
+<ResponseField name="SEMUFContribS" type="ndarray">
+  Shape `[iterations, locations, balance_periods]`. Systematic error contribution from each location. Also stored as `mba.SEMUF_contribS`.
+</ResponseField>
+
+<ResponseField name="ObservedValues" type="ndarray">
+  Shape `[iterations, locations, balance_periods]`. The observed (error-applied) values used to compute SEMUF. Also stored as `mba.SEMUF_inv`.
+</ResponseField>
+
+---
+
+### `calcSEMUFAI()`
+
+Calculates SEMUF normalized by Active Inventory (AI), expressed as a percentage. Automatically calls `calcActiveInventory()` if AI is not yet available.
+
+**Returns:** A 3-tuple of ndarrays:
+
+<ResponseField name="SEMUFAI" type="ndarray">
+  Shape `[iterations, timesteps]`. SEMUF as a percentage of active inventory. Also stored as `mba.SEMUFAI`.
+</ResponseField>
+
+<ResponseField name="SEMUFAI_contribR" type="ndarray">
+  Shape `[iterations, locations, balance_periods]`. Random contribution normalized by AI. Also stored as `mba.SEMUFAI_contribR`.
+</ResponseField>
+
+<ResponseField name="SEMUFAI_contribS" type="ndarray">
+  Shape `[iterations, locations, balance_periods]`. Systematic contribution normalized by AI. Also stored as `mba.SEMUFAI_contribS`.
+</ResponseField>
+
+---
+
+### `calcActiveInventory()`
+
+Calculates the active inventory — the total material throughput (inputs + outputs + inventory change) per material balance period. This quantity is used to normalize SEMUF in `calcSEMUFAI()`.
+
+**Returns:** `ndarray` of shape `[iterations, timesteps]`. Also stored as `mba.AI`.
+
+---
+
+### `calcSITMUF()`
+
+Calculates the Standardized Independent Transformed MUF (SITMUF). SITMUF decorrelates the MUF sequence using the Cholesky decomposition of the covariance matrix, producing a sequence of independent standard normal variates under the null hypothesis of no diversion.
+
+Automatically calls `calcMUF()` and computes the covariance matrix if they are not yet available.
+
+<Warning>
+  If the covariance matrix is not positive definite (e.g., due to a degenerate material balance configuration), the Cholesky decomposition will fail. MAPIT will print a warning and return `None`. Check that your input data and error matrices are physically meaningful.
+</Warning>
+
+**Returns:** `ndarray` of shape `[iterations, timesteps]`. Also stored as `mba.SITMUF`.
+
+---
+
+### `calcGEMUF_V1()`
+
+Calculates the V1 variant of the Generalized EDF MUF test (GEMUF). In V1, only the current MUF value is used to estimate the loss vector for the test statistic. This makes V1 suitable for all balance periods starting from period 1.
+
+Automatically calls `calcMUF()` and computes the covariance matrix if needed.
+
+**Returns:** `ndarray` of shape `[iterations, timesteps]`. Also stored as `mba.GEMUFV1`.
+
+---
+
+### `calcGEMUF_V5B3()`
+
+Calculates the V5B3 variant of GEMUF. A weighted 5-point window of MUF values is used to estimate the loss vector:
+
+$$
+\text{MS}_t = \frac{1}{7}\bigl(\text{MUF}_{t-2} + \text{MUF}_{t-1} + 3\,\text{MUF}_t + \text{MUF}_{t+1} + \text{MUF}_{t+2}\bigr)
+$$
+
+<Warning>
+  The first two and last two balance periods are undefined for V5B3 (the window cannot be filled at the boundaries). These positions are stored as `nan` in the output. Do not interpret boundary values as true test statistics.
+</Warning>
+
+Automatically calls `calcMUF()` and computes the covariance matrix if needed.
+
+**Returns:** `ndarray` of shape `[iterations, timesteps]`. Boundary periods contain `nan`. Also stored as `mba.GEMUFV5B3`.
+
+---
+
+### `calcPageTT()`
+
+Calculates Page's trend test applied to the SITMUF sequence. The test statistic accumulates evidence of a sustained upward trend:
+
+$$
+\text{Page}_t = \max\bigl(0,\ \text{Page}_{t-1} + \text{SITMUF}_t - K\bigr)
+$$
+
+where $K$ (default 0.5) controls the sensitivity of the test.
+
+Automatically calls `calcSITMUF()` if the SITMUF sequence is not yet available.
+
+**Returns:** `ndarray` of shape `[iterations, timesteps]`. Also stored as `mba.Page`.
+
+---
+
+## Stored attributes
+
+After calling the corresponding method, results are accessible directly on the `MBArea` instance:
+
+| Attribute | Set by | Shape |
+|---|---|---|
+| `mba.MUF` | `calcMUF()` | `[iterations, timesteps]` |
+| `mba.CUMUF` | `calcCUMUF()` | `[iterations, timesteps]` |
+| `mba.SEMUF` | `calcSEMUF()` | `[iterations, timesteps]` |
+| `mba.SEMUF_contribR` | `calcSEMUF()` | `[iterations, locations, periods]` |
+| `mba.SEMUF_contribS` | `calcSEMUF()` | `[iterations, locations, periods]` |
+| `mba.SEMUF_inv` | `calcSEMUF()` | `[iterations, locations, periods]` |
+| `mba.AI` | `calcActiveInventory()` | `[iterations, timesteps]` |
+| `mba.SEMUFAI` | `calcSEMUFAI()` | `[iterations, timesteps]` |
+| `mba.SEMUFAI_contribR` | `calcSEMUFAI()` | `[iterations, locations, periods]` |
+| `mba.SEMUFAI_contribS` | `calcSEMUFAI()` | `[iterations, locations, periods]` |
+| `mba.SITMUF` | `calcSITMUF()` | `[iterations, timesteps]` |
+| `mba.Page` | `calcPageTT()` | `[iterations, timesteps]` |
+| `mba.GEMUFV1` | `calcGEMUF_V1()` | `[iterations, timesteps]` |
+| `mba.GEMUFV5B3` | `calcGEMUF_V5B3()` | `[iterations, timesteps]` |
+| `mba.covmatrix` | `calcSITMUF()` / `calcGEMUF_*()` | `[iterations, periods, periods]` |
+
+---
+
+## Example
+
+The example below constructs a simple two-location material balance (one input, one inventory, one output) with 500 Monte Carlo realizations and runs the full suite of statistical tests.
+
+```python
+import numpy as np
+from MAPIT.core.StatsProcessor import MBArea
+
+# --- synthetic data ---
+n_samples = 1000
+t = np.arange(n_samples, dtype=float)
+
+# one input location: steady flow of 1.0 kg/hr
+raw_input  = [np.ones((n_samples, 1))]
+input_times = [t.copy()]
+
+# one inventory location: slowly growing stock (kg)
+raw_inv    = [np.linspace(0, 10, n_samples).reshape(-1, 1)]
+inv_times  = [t.copy()]
+
+# one output location: steady flow of 0.9 kg/hr
+raw_out    = [np.ones((n_samples, 1)) * 0.9]
+out_times  = [t.copy()]
+
+# error matrices: [random_RSD, systematic_RSD] per location
+inp_err = np.array([[0.01, 0.005]])   # 1 % random, 0.5 % systematic
+inv_err = np.array([[0.005, 0.002]])
+out_err = np.array([[0.01, 0.005]])
+
+# --- construct the MBArea ---
+mba = MBArea(
+    rawInput=raw_input,
+    rawInventory=raw_inv,
+    rawOutput=raw_out,
+    rawInputTimes=input_times,
+    rawInventoryTimes=inv_times,
+    rawOutputTimes=out_times,
+    inputErrorMatrix=inp_err,
+    inventoryErrorMatrix=inv_err,
+    outputErrorMatrix=out_err,
+    mbaTime=100,                   # one balance period = 100 time units
+    inputTypes=['continuous'],
+    outputTypes=['continuous'],
+    iterations=500,
+    doPbar=True,
+)
+
+# --- run statistical tests ---
+MUF     = mba.calcMUF()
+CUMUF   = mba.calcCUMUF()
+SEMUF, contribR, contribS, obs = mba.calcSEMUF()
+SITMUF  = mba.calcSITMUF()
+Page    = mba.calcPageTT()
+GEMUFV1 = mba.calcGEMUF_V1()
+
+# --- access results ---
+print("MUF shape:   ", mba.MUF.shape)
+print("SITMUF mean: ", mba.SITMUF.mean())
+```
+
+<Tip>
+  Methods share intermediate results automatically. For example, calling `calcSITMUF()` after `calcMUF()` reuses the existing MUF array instead of recalculating it.
+</Tip>
+
+---
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="StatsTests" icon="flask" href="/api/stats-tests">
+    Low-level statistical test functions called internally by MBArea.
+  </Card>
+  <Card title="Preprocessing" icon="filter" href="/api/preprocessing">
+    Data formatting and error simulation functions.
+  </Card>
+  <Card title="AuxFunctions" icon="wrench" href="/api/aux-functions">
+    Trapezoidal integration and covariance matrix utilities.
+  </Card>
+  <Card title="Using the API" icon="book-open" href="/guides/using-the-api">
+    Step-by-step guide to building a material balance analysis.
+  </Card>
+</CardGroup>

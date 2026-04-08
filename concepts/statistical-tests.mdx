@@ -1,0 +1,267 @@
+---
+title: "Statistical tests"
+description: "The safeguards statistical tests computed by MAPIT"
+---
+
+MAPIT computes a suite of safeguards statistical tests on material balance data. Each test is designed to detect different signatures of nuclear material loss or diversion. The tests build on one another: MUF is calculated first, and higher-order tests consume it as input.
+
+<CardGroup cols={2}>
+  <Card title="MUF / SEMUF API" icon="code" href="/api/stats-tests">
+    Reference for `StatsTests.MUF`, `StatsTests.SEMUF`, and related functions
+  </Card>
+  <Card title="MBArea class" icon="cube" href="/api/mbarea">
+    High-level interface for running all tests via `MBArea`
+  </Card>
+</CardGroup>
+
+## Test overview
+
+| Test | Function | Detects |
+|------|----------|---------|
+| MUF / ID | `StatsTests.MUF` | Single-period material imbalance |
+| SEMUF / SEID | `StatsTests.SEMUF` | Expected uncertainty in MUF |
+| CUMUF | `StatsTests.CUMUF` | Accumulating imbalance over time |
+| SITMUF | `StatsTests.SITMUF` | Standardized, correlated MUF sequence |
+| Page's Trend Test | `StatsTests.PageTrendTest` | Monotonic trend in SITMUF |
+| GEMUF V1 | `StatsTests.GEMUF_V1` | Generalized loss detection (current period) |
+| GEMUF V5B3 | `StatsTests.GEMUF_V5B3` | Generalized loss detection (windowed) |
+
+---
+
+## MUF — Material Unaccounted For
+
+<Accordion title="Equation and details">
+  Also called **ID (Inventory Difference)**, MUF is the fundamental material balance quantity:
+
+  ```
+  MUF_t = I_t - O_t - (C_t - C_{t-1})
+  ```
+
+  - `I_t` — integrated input mass during period `t`
+  - `O_t` — integrated output mass during period `t`
+  - `C_t` — inventory mass at end of period `t`
+  - `C_{t-1}` — inventory mass at start of period `t`
+
+  **Output shape:** `[n, j]` where `n` is the number of timesteps (MBP × number of balance periods) and `j` is the number of Monte Carlo iterations.
+
+  ```python
+  mba = MBArea(...)
+  MUF = mba.calcMUF()
+  # MUF.shape == (iterations, total_timesteps)
+  ```
+
+  The number of balance periods is computed as:
+
+  ```python
+  MBPs = np.ceil(timeSteps / MBP)
+  ```
+
+  where `timeSteps` is the maximum timestamp across all input, inventory, and output time arrays.
+</Accordion>
+
+---
+
+## SEMUF / SEID — Standard Error of MUF
+
+<Accordion title="Equation and details">
+  Also called **SEID (Standard Error of Inventory Difference)** or **σ_ID**. Rather than estimating uncertainty empirically, SEMUF propagates analytical measurement errors from the `ErrorMatrix` specification.
+
+  The variance at each location is computed as:
+
+  ```
+  Variance_random    = (observed_value)^2 * random_RSD^2
+  Variance_systematic = (observed_value)^2 * systematic_RSD^2
+  ```
+
+  For inventories, both the beginning and ending snapshots contribute:
+
+  ```
+  # First balance period (only ending inventory available)
+  VR = inventory[endIdx]^2 * random_RSD^2
+  VS = inventory[endIdx]^2 * systematic_RSD^2
+
+  # Subsequent periods
+  VR = (inventory[startIdx]^2 + inventory[endIdx]^2) * random_RSD^2
+  VS = (inventory[startIdx]^2 + inventory[endIdx]^2) * systematic_RSD^2
+  ```
+
+  The total SEMUF is:
+
+  ```
+  SEMUF = sqrt(InputVariance + InventoryVariance + OutputVariance)
+  ```
+
+  **Returns a 4-tuple:**
+
+  | Return value | Shape | Description |
+  |---|---|---|
+  | `SEID` | `[n, j, 1]` | Overall standard error per balance period |
+  | `SEMUFContribR` | `[j, l, n]` | Per-location random variance contributions |
+  | `SEMUFContribS` | `[j, l, n]` | Per-location systematic variance contributions |
+  | `ObservedValues` | `[j, l, n]` | Observed values used in the calculation |
+
+  where `j` = iterations, `l` = total locations (inputs + inventories + outputs), `n` = number of balance periods.
+
+  ```python
+  SEMUF, contribR, contribS, observed = mba.calcSEMUF()
+  ```
+
+  <Warning>
+    SEMUF assumes inputs, inventories, and outputs are statistically independent. It is **not** appropriate for facility types with complex statistical dependencies between measurement streams (e.g., molten salt reactors).
+  </Warning>
+</Accordion>
+
+---
+
+## CUMUF — Cumulative MUF
+
+<Accordion title="Equation and details">
+  CUMUF is a running total of all MUF values up to time `t`:
+
+  ```
+  CUMUF_t = sum_{k=0}^{t} MUF_k
+  ```
+
+  It is sensitive to small, sustained losses that each individual MUF value might not flag. A facility losing a small but constant fraction of throughput each period will show a CUMUF that drifts steadily away from zero, even if no single MUF value exceeds its threshold.
+
+  **Output shape:** identical to the input MUF array.
+
+  ```python
+  CUMUF = mba.calcCUMUF()
+  # Automatically calls calcMUF() if needed
+  ```
+</Accordion>
+
+---
+
+## SITMUF — Standardized Independent Transformed MUF
+
+<Accordion title="Equation and details">
+  SITMUF removes the correlation structure between successive MUF values introduced by systematic errors. The transformation uses the Cholesky decomposition of the covariance matrix:
+
+  ```
+  V = cholesky(covmatrix)
+  SITMUF = inv(V) @ MUF_IDs
+  ```
+
+  where `MUF_IDs` is the vector of one MUF value per balance period (one sample extracted per MBP interval).
+
+  After transformation, each element of SITMUF is approximately independent and standard-normally distributed under the null hypothesis of no loss. This makes SITMUF suitable as input to Page's Trend Test.
+
+  **Output shape:** `[M, T]` — same shape as the input MUF array.
+
+  ```python
+  SITMUF = mba.calcSITMUF()
+  # Automatically computes MUF and the covariance matrix if needed
+  ```
+
+  <Note>
+    If the Cholesky decomposition fails (non-positive-definite covariance matrix), MAPIT prints a warning: `"Covariance decomposition failure; This usually occurs when the material balance is not setup correctly"`. This typically indicates malformed input data or an incompatible MBP setting.
+  </Note>
+</Accordion>
+
+---
+
+## Page's Trend Test
+
+<Accordion title="Equation and details">
+  Page's test is a cumulative sum (CUSUM) test applied to the SITMUF sequence. It is designed to detect a monotonic upward trend, which corresponds to a sustained, consistent loss pattern.
+
+  The statistic is updated each balance period:
+
+  ```
+  # Period 1
+  Pi_1 = max(SITMUF_1, 0)
+
+  # Period t > 1
+  Pi_t = max(Pi_{t-1} + SITMUF_t - K, 0)
+  ```
+
+  The parameter `K` (default `0.5`) sets the reference value — the minimum shift in the mean that the test is tuned to detect. A larger `K` makes the test less sensitive to small drifts but more robust against false alarms.
+
+  **Output shape:** `[m, n]` — same as the SITMUF input.
+
+  ```python
+  page = mba.calcPageTT()
+  # Automatically computes SITMUF if needed
+  ```
+
+  The test statistic `Pi_t` rises when SITMUF values consistently exceed `K` and resets to zero when the sequence falls below the reference. A threshold on `Pi_t` is used to trigger an alarm.
+</Accordion>
+
+---
+
+## GEMUF — Generalized MUF
+
+GEMUF tests combine the MUF sequence with the covariance matrix to produce a scalar test statistic that accounts for correlations across balance periods. MAPIT implements two variants.
+
+<AccordionGroup>
+  <Accordion title="GEMUF V1">
+    V1 uses only the **current** MUF value as the loss vector estimate. For each balance period `ZR`:
+
+    ```python
+    # Accumulate MUF values up to period ZR
+    IDs = MUF values at [0, MBP, 2*MBP, ..., ZR*MBP]
+    
+    # Compute quadratic form
+    ZG = IDs^T @ inv(covmatrix[:ZR, :ZR]) @ IDs
+    ```
+
+    **Output shape:** `[M, T]` where `M` = iterations, `T` = total timesteps.
+
+    ```python
+    gemuf_v1 = mba.calcGEMUF_V1()
+    ```
+  </Accordion>
+
+  <Accordion title="GEMUF V5B3">
+    V5B3 uses a **weighted window of 5 MUF values** to estimate the loss vector, following Seifert's original formulation:
+
+    ```python
+    MS = (1/7) * (MUF[ZR-2] + MUF[ZR-1] + 3*MUF[ZR] + MUF[ZR+1] + MUF[ZR+2])
+    ```
+
+    <Warning>
+      The first **two** and last **two** balance periods have undefined V5B3 values because the 5-point window requires two periods on each side. MAPIT represents these as zero, but they are **not** truly zero and should be excluded from any analysis.
+    </Warning>
+
+    **Output shape:** `[M, T]` where `M` = iterations, `T` = total timesteps.
+
+    ```python
+    gemuf_v5b3 = mba.calcGEMUF_V5B3()
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Calculation order
+
+The tests have dependencies. `MBArea` methods handle these automatically, but understanding the order is useful when calling the lower-level `StatsTests` functions directly:
+
+<Steps>
+  <Step title="Apply measurement errors">
+    `mba.calcErrors()` — applies the error model to raw data, producing `inputAppliedError`, `inventoryAppliedError`, `outputAppliedError`.
+  </Step>
+  <Step title="Calculate MUF">
+    `mba.calcMUF()` — computes the material balance sequence.
+  </Step>
+  <Step title="Calculate SEMUF (optional)">
+    `mba.calcSEMUF()` — propagates analytical uncertainty.
+  </Step>
+  <Step title="Calculate CUMUF (optional)">
+    `mba.calcCUMUF()` — cumulative sum of MUF.
+  </Step>
+  <Step title="Build covariance matrix">
+    `mba._calcCovMat()` — computed internally before SITMUF or GEMUF.
+  </Step>
+  <Step title="Calculate SITMUF">
+    `mba.calcSITMUF()` — applies the Cholesky transformation.
+  </Step>
+  <Step title="Calculate Page's trend test">
+    `mba.calcPageTT()` — CUSUM test on SITMUF.
+  </Step>
+  <Step title="Calculate GEMUF (optional)">
+    `mba.calcGEMUF_V1()` or `mba.calcGEMUF_V5B3()` — generalized test statistics.
+  </Step>
+</Steps>

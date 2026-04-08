@@ -1,97 +1,64 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "MAPIT Documentation"
+description: "Material Accountancy Performance Indicator Toolkit — Python library for safeguards analysis of nuclear bulk materials"
 ---
 
-## Setting up
+MAPIT is a Python library developed at Sandia National Laboratories that automates safeguards analysis for nuclear bulk-handling facilities. It calculates key material accountancy performance indicators — including MUF, SEMUF, CUMUF, SITMUF, and Page's Trend Test — and provides both a Python API and a graphical user interface.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install MAPIT via conda or pip and get your environment ready
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run your first safeguards analysis in minutes with a working example
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Concepts" icon="book" href="/concepts/material-balance">
+    Understand material balance areas, statistical tests, and error propagation
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/mbarea">
+    Full reference for the MBArea class and all core functions
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What MAPIT does
 
-Everything you need to create world-class documentation.
+MAPIT automates the statistical analysis pipeline for bulk nuclear material facilities, from data ingestion through threshold evaluation.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={2}>
+  <Card title="Statistical tests" icon="chart-line" href="/concepts/statistical-tests">
+    Automated MUF, SEMUF, CUMUF, SITMUF, GEMUF, and Page's Trend Test
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Error propagation" icon="arrows-to-circle" href="/concepts/error-propagation">
+    Configurable random and systematic error matrices applied automatically
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Parallel processing" icon="microchip" href="/guides/parallel-processing">
+    Scale Monte Carlo analyses across multiple CPU cores
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="GUI interface" icon="display" href="/guides/using-the-gui">
+    Interactive graphical interface with light/dark themes
   </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Get started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Install MAPIT">
+    Install via conda (recommended) or pip from source:
+    ```bash
+    conda install mapit -c conda-forge
+    ```
+  </Step>
+  <Step title="Set up your material balance area">
+    Create an `MBArea` object with your input, inventory, and output data along with measurement error matrices.
+  </Step>
+  <Step title="Run statistical tests">
+    Call methods like `calcMUF()`, `calcSEMUF()`, `calcSITMUF()`, and `calcPageTT()` to compute safeguards indicators.
+  </Step>
+  <Step title="Analyze results">
+    Use the returned NumPy arrays with matplotlib or export to CSV for further analysis.
+  </Step>
+</Steps>
+
+<Note>
+  MAPIT is currently in beta. The API changed significantly in v1.40.0 to support parallel processing. See the [changelog](/reference/changelog) for details.
+</Note>
